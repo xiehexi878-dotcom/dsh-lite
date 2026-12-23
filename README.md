@@ -1,0 +1,190 @@
+# dsh-lite —— 给 WebSearch Bench 用的轻量命令行智能体
+
+> 课程实训项目。**不是** DeepSeek 官方仓库，而是参考 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的“消息 + 工具调用循环 + trace.jsonl”思路，按老师给的 Runner 接入协议重写的一个小实现。
+
+Windows 命令终端直接运行，一条命令做一道题，不用点界面、不用手动确认：
+
+```bat
+dsh.exe --baseurl "https://bench.ainami.tech:3072/model/v1" --key "<临时凭据>" prompt "求 19 与 23 的和，并把结果写入 answer.txt。"
+```
+
+> 上面的 key 只是占位。真实运行时用平台下发的临时凭据，别把真实 key 写进作业或截图里。
+
+## 1. 一分钟看懂
+
+```
+argv --baseurl / --key / prompt
+        │
+        ▼
+   解析附件（图片 → image_url data URL；csv/txt/docx/xlsx → 文字）
+        │
+        ▼
+   调平台模型（/chat/completions，stream=false，带 tools）
+        │
+        ├── 模型要调工具 ──> 真的执行 web_search / web_fetch / calculate / count_list / write_file
+        │                         │
+        │                         ▼
+        │                   tool 结果作为 role=tool 消息回给模型（下一轮请求）
+        │                         │
+        └─────────────────────────┘ （一直到模型给最终正文）
+        │
+        ▼
+   stdout: <hb_result>{"answer":"...","outputs":[...],"trace":"D:\\...\\dsh-xxx.jsonl"}</hb_result>
+   exit 0
+```
+
+项目里有两种“轨迹”，不是一回事：
+
+- **客户端轨迹**：我们自己写的 JSONL 文件，路径放在结果里的 `trace` 字段。Runner 会逐行校验再上传。
+- **平台执行轨迹**：平台网关自己采集的请求/响应；网页上看到的“执行轨迹 12 条”“思考/工具”来自它。
+
+老师说的“search 和 fetch 要有头有尾”，两边都要成立：客户端轨迹里每个工具调用都要有 `result`；更要紧的是，我们真的把 tool 结果放进**下一次**模型请求，平台才能看到对应的工具结果，而不是“未收到工具结果”。
+
+## 2. 文件结构
+
+```
+dsh-lite/
+├─ dsh.exe                 Windows 启动壳（C# 编译，5.5 KB；已编译好）
+├─ launcher.cs             上面那个壳的源码，只负责原样转交 argv
+├─ build_launcher.cmd      重新编译 dsh.exe 用
+├─ dsh_lite.py             主程序：参数、模型循环、轨迹、输出文件
+├─ dsh_tools.py            5 个工具：web_search / web_fetch / calculate / count_list / write_file
+├─ dsh_html.py             纯标准库 HTML 树 + 正文/链接抽取
+├─ dsh_http.py             带代理/临时 CA 的 HTTP 小封装（含总超时）
+├─ dsh_attach.py           附件下载、图片转 data URL、docx/xlsx/csv 读取
+├─ tests/
+│  ├─ run_tests.py         本地模拟网关的端到端测试（12 个场景）
+│  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
+│  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
+│  └─ 最近一次验收输出.txt 本次实际跑出来的输出
+├─ docs/
+│  └─ 上游参考.md         读过的 DSH 源码文件、提交号、借鉴点
+├─ 踩坑记录.md             开发过程中真实遇到的小问题，答辩可讲
+├─ 答辩提纲.md             5 分钟讲解 + 可能被问的问题
+└─ 实训报告模板.md         交作业用的一页纸（姓名学号自己填）
+```
+
+核心代码只用 **Python 标准库**；不装任何 pip 包也能跑。`Pillow`（压缩大图）和 `pypdf`（读 PDF 附件）是可选的，没装也不影响验收主流程。
+
+## 3. 在这台 Windows 上怎么跑
+
+要求：Windows 10/11，Python 3.9 及以上在 PATH 里（本机是 Python 3.13.13）。当前目录里已经编译好了 `dsh.exe`。
+
+```bat
+cd /d D:\runner\dsh-lite
+dsh.exe --help
+```
+
+`dsh.exe` 会把参数原样交给同目录的 `dsh_lite.py`；找不到 `python.exe` 时会再试 `py.exe -3`。也可以直接：
+
+```bat
+python dsh_lite.py --help
+```
+
+参数必须**恰好 6 个**，顺序固定为 `--baseurl <地址> --key <凭据> prompt "<题目>"`。题目里的空格、引号、换行、反斜杠、emoji 和附件 Markdown 链接都原样解析。
+
+重编译启动壳（可选）：
+
+```bat
+cd /d D:\runner\dsh-lite
+build_launcher.cmd
+```
+
+### 本地模拟验收（不需要模型账号）
+
+```bat
+python tests\run_tests.py              :: 含一次真实联网搜索，约 60 秒
+python tests\run_tests.py --offline    :: 只跑不依赖外网的 11 个
+python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，Git 自带即可）
+```
+
+测试会启动一个本地假装成平台的 HTTP 网关，按剧本让模型要工具，再用 `validator.py` 严格检查 stdout、产物和 trace。**不会**真的去网站上刷分，也不会用到老师的平台账号。
+
+## 4. 上真实平台跑分
+
+1. 在跑分网站下载官方 `harness-bench.exe`（本次看到的站点是 `https://bench.ainami.tech:3072`，以网页“文档 → 下载 Runner”为准），放到 PATH 或在所在目录用 `.\harness-bench.exe`。
+2. 登录（私有 User ID 只在终端里输入，不回显）：
+
+   ```bat
+   harness-bench login https://bench.ainami.tech:3072
+   ```
+
+   具体 URL 建议直接复制网页“个人主页 → Runner 认证”里的登录命令，避免端口写错。
+3. 开跑：
+
+   ```bat
+   harness-bench run --data-id websearch-bench@v1 -- D:\runner\dsh-lite\dsh.exe
+   ```
+
+   `--` 后面只能跟一个可执行文件，所以这里给 `dsh.exe` 的完整路径；路径有空格要加引号。续跑要把最后一段换成同一个文件名 `dsh.exe`：
+
+   ```bat
+   harness-bench run --resume <run_id> -- D:\runner\dsh-lite\dsh.exe
+   ```
+
+4. 预检时 Runner 会设置临时的 `HTTP_PROXY` / `HTTPS_PROXY` / `SSL_CERT_FILE` 等环境变量并临时拦截 HTTPS。我们的 HTTP 客户端会继承代理、信任环境指定的 CA；本地的 `proxy_ca_test.py` 就是对这一步的模拟（带 `@` 和 `:` 的代理密码也测了）。**不要**在这个进程里把它改成直连或把 `verify=False`。
+5. 第一次在真平台跑，建议先在旁边看着：确认出现“预检通过，输入输出格式正常，已验证平台模型调用”再让它继续。本次我没有你的平台登录态，所以账号相关的真实跑分/榜单没有代跑；本地已用模拟网关把同一套协议验过。
+
+## 5. 每个要求的对应做法
+
+| 老师/平台要求 | 这里的做法 |
+|---|---|
+| 一条可直接执行的命令，自动完成并退出 | `dsh.exe --baseurl … --key … prompt "…"`，纯命令行，不读 stdin、不弹窗、不等人确认 |
+| 非流式调 `/chat/completions` | `ModelClient.chat()` 发 `stream:false`，按完整 JSON 解析 `choices[0].message` |
+| 模型由平台指定 | 先试 `GET <baseurl>/models` 取第一个聊天模型；取不到用 `DSH_MODEL`，再没有就 `deepseek-chat`。网关通常按临时凭据路由，不认这里也可以 |
+| 继承代理、临时 CA | `dsh_http.make_ssl_context()` 把 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS` 和系统根一起 load；`urllib.request.getproxies()` 读 `HTTP(S)_PROXY`；启动壳和 curl 子进程都不清环境 |
+| prompt 原样保留 | C# 启动壳按 Windows 命令行规则给每个 arg 加引号；Python 只替换 Markdown 附件片段，其余字符不动 |
+| 图片/文件附件 | 图片下载后转 `data:image/...;base64` 的 `image_url`；csv/txt/html/json/docx/xlsx/pptx 抽文字（PDF 可选 `pypdf`）；轨迹用户内容只留 `[附件 N]`，签名链接不进轨迹/日志 |
+| `<hb_result>` 结果块 | `json.dumps` 后放在一对标记里；answer 是字符串，outputs 是 `{path,content}` 数组，trace 是绝对 `.jsonl` 路径；只有一个结果块，日志全走 stderr |
+| 严格 JSONL 轨迹 | `seq` 从 0 连续；`system` 的 `turn=0`，其余 `turn=1`；`time` 为 Unix 毫秒；普通记录只有 `seq/turn/time/role/content`；`tool` 记录有 `name`、对象 `arguments`、`result`、可选 `end_time` |
+| 产物提交 | `write_file` 只能写启动目录里面；相对路径用 `/`；自动记 `content` 简介；文件不重复、合计 ≤12 MiB、单项 ≤5 MiB |
+| 出错怎么办 | 参数错退出 2；模型/网络出错在 stderr 写 `[dsh-lite] 失败：…` 并退出 1，stdout 不会吐半截结果；模型网关 5xx/429 同一轮内有限重试 |
+| 凭据不外泄 | key 只放 `Authorization: Bearer`；任何 stdout / stderr / 轨迹 / 摘要都过 `redact()`；测试里专门断言假 key 不出现在结果和 trace 中 |
+
+### 轨迹长什么样（节选自一次本地模拟）
+
+```json
+{"seq":0,"turn":0,"time":1797995000000,"role":"system","content":"你是 dsh-lite……"}
+{"seq":1,"turn":1,"time":1797995000010,"role":"user","content":"核对附件：\n[附件 1]\n[附件 2]"}
+{"seq":2,"turn":1,"time":1797995000500,"role":"assistant","content":""}
+{"seq":3,"turn":1,"time":1797995000550,"role":"tool","name":"web_search","arguments":{"query":"华南理工大学计算机科学与工程学院 官网"},"result":"搜索：…… 1. 华南理工大学……","end_time":1797995002600}
+{"seq":4,"turn":1,"time":1797995002600,"role":"assistant","content":""}
+{"seq":5,"turn":1,"time":1797995002650,"role":"tool","name":"web_fetch","arguments":{"url":"https://www2.scut.edu.cn/cs/"},"result":"标题：计算机学院……","end_time":1797995004100}
+{"seq":6,"turn":1,"time":1797995004100,"role":"assistant","content":"官网地址是 https://www2.scut.edu.cn/cs/。"}
+```
+
+注意每一组 tool 调用后面都紧跟一次模型请求（带着它的 `result`）；不是只在本地 trace 里补个假结果。模型一次返回多个 `tool_calls` 时，会逐个执行、逐个回 `{role:"tool", tool_call_id:...}`，数量对不上会报错。
+
+## 6. 自测结果（本次实际跑出来的）
+
+- `tests/run_tests.py`：**12/12 通过**（含一次真实的“百度/360 搜索 → 打开华工官网 → 给最终答案”）。
+- `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
+- 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
+
+详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。
+
+## 7. 已知不足（不藏着）
+
+- 这不是官方 DSH，也没有它的插件系统、浏览器、文件编辑等能力；只实现了这个作业需要的“模型 + 工具循环 + 轨迹 + 产物”。
+- `web_search` 是抓公开搜索页，没有付费搜索 API：百度请求太频繁会弹验证码，夸克偶尔也会；这时会换 360。极端情况下全部失效，工具会如实返回“搜索失败”，让模型换个问法，不会伪造结果。
+- 不执行网页 JS。需要登录、点“展开”或用前端渲染的页面，`web_fetch` 只能拿到静态 HTML 的部分。
+- 工具是顺序执行的（没做 DSH 那样的并行工具调用优化）。
+- PDF 文字依赖可选的 `pypdf`；没有它就只能告诉模型读不了这份 PDF。
+- 若平台网关不支持 `tools`，会自动退回无工具模式尽量答题，但这时就不会有 search/fetch 轨迹了（正常平台是支持的）。
+- 这是一个小作业的实现，不要拿它去当生产环境里的通用智能体。
+
+## 8. 为什么说它“像学生自己写的”
+
+- 代码按“能否在 Windows 上一次跑通”来写，注释是中文大白话，也有写得笨的地方（比如用 `queue.Queue` 给 HTTP 套总超时）。
+- `踩坑记录.md` 里记的都是这次真实碰到的坑：urlopen 单个 socket 的超时管不住慢站、Windows 下管道输出编码、百度一连串搜索弹验证、夸克用 urllib 挂着但 curl 能通……
+- 有本地模拟网关和“挑刺版”校验器，先自己把 `seq`、`turn`、`end_time`、重复字段这些查一遍，不给平台添麻烦。
+- 原样保留了 DSH 的贡献说明：上游是 MIT，参考列表和提交号写在 `docs/上游参考.md`。如果要交完整 DSH 改造版，这份可以当作协议层的最小实现/对照实现。
+
+## 9. 参考
+
+- DeepSeek Harness（GitHub，MIT）：<https://github.com/deepseek-ai/deepseek-harness/tree/master>  
+  本次查阅的树对象：`9e7a0955611d0ce6ad198b8b750cbb90ee1d120b`
+- 平台自己给的接入文档：站点 `文档 → 接入 Agent`（`/docs/agent`）和 `/docs/cli`
+- 截图里出现的 `zero` 命令、`answer/outputs/trace` 输出、`web_search`/`web_fetch` 工具名，是课题演示的约定；本项目只是对齐了这些约定。
+
+> 小提醒：你贴的演示截图中，终端命令行里出现过一次真实 API key。交作业/发群里之前建议把那张图裁掉或打码，并去服务商后台把这把 key 删掉重发。
