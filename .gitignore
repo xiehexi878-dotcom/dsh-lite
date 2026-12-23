@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+tests/_certs/
+tests/_tmp/
+.dsh-lite/
+*.log
+demo_work/
