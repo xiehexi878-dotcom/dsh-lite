@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 """dsh-lite 的五个工具：web_search / web_fetch / calculate / count_list / write_file。
 
-搜索没有用任何收费 API，直接抓公开搜索页：
-  中文优先百度，英文优先夸克；失败就按顺序换下一个。
-  360 搜索放在最后兜底。
+搜索没有用任何收费 API，直接抓公开搜索页：先百度，失败就换 360。
 这里只解析标题、链接、摘要，它们都来自真实页面，不是我编的。
 """
 
@@ -12,11 +10,18 @@ import math
 import operator
 import os
 import re
+import sys
 import time
 import urllib.parse
 
 import dsh_http
 import dsh_html
+
+# pypdf 是纯 Python 的，放在项目的 vendor/ 里，这样解压 zip 就能读 PDF 年报，
+# 不用另外 pip install。没有 vendor 也照常运行（只是 PDF 读不了）。
+_VENDOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
+if os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
+    sys.path.insert(0, _VENDOR_DIR)
 
 SEARCH_TIMEOUT = 12.0          # 单次 web_search 的总时限
 FETCH_TIMEOUT = 14.0           # 单次 web_fetch 的总时限
@@ -301,7 +306,9 @@ def web_search(query, timeout=SEARCH_TIMEOUT):
     # 注意：不要在这里用 curl 兜底夸克。Windows 自带 curl.exe 是 Schannel 版，
     # 不读 CURL_CA_BUNDLE/SSL_CERT_FILE；Runner 的临时 CA 下它的 TLS 握手会失败，
     # Runner 会直接判“无法验证 HTTPS 连接”并中止本题。所有 HTTPS 都走 urllib。
-    order = ["baidu", "so"]
+    # 360 偶尔会抽风超时，最后再给它一次机会；两次之间不加长等待，时间
+    # 不够就自然跳过（整次 web_search 仍受 12 秒总预算限制）。
+    order = ["baidu", "so", "so"]
     # 有些模型喜欢带 site: 限定。360 不支持这个语法，百度又容易弹验证，
     # 所以整句搜不到时把 site: 去掉再试一遍。
     queries = [q]
@@ -664,13 +671,13 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "用公开搜索引擎检索网页，返回若干条真实结果的标题、链接和摘要。"
-                           "涉及新闻、人物、机构、产品、政策、价格、时间等外部事实时先用它。"
-                           "不要用 site: 限定语法，直接写机构全称或网站名。",
+            "description": "搜一下网页。给几个关键词，返回几条真实的标题、链接和摘要。"
+                           "新闻、人物、机构、价格、时间这些外面的事先搜它。"
+                           "别用 site: 语法，直接写机构全称或网站名。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "搜索关键词，尽量具体（中文问题可用中文检索）"}
+                    "query": {"type": "string", "description": "要搜的词，尽量具体一点"}
                 },
                 "required": ["query"],
             },
@@ -680,12 +687,11 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "web_fetch",
-            "description": "打开一个 http/https 网页，返回标题和提取后的正文。"
-                           "用搜索结果里的链接核对原文时调用。",
+            "description": "打开一个网页，拿标题和正文。搜到结果以后用它点进去核对原文。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "url": {"type": "string", "description": "要打开的网页地址"}
+                    "url": {"type": "string", "description": "网页地址"}
                 },
                 "required": ["url"],
             },
@@ -695,11 +701,11 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "calculate",
-            "description": "安全地计算一个数学表达式，支持 + - * / // % **、括号、sqrt/log/sin 等。",
+            "description": "算个数学式，支持加减乘除、括号、乘方、sqrt/log/sin 这些。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "expression": {"type": "string", "description": "例如 (17+23)*2 或 sqrt(2)"}
+                    "expression": {"type": "string", "description": "比如 (17+23)*2 或 sqrt(2)"}
                 },
                 "required": ["expression"],
             },
@@ -709,12 +715,12 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "count_list",
-            "description": "统计一个字符串列表的总数、重复次数，或其中包含某个关键词的项数。",
+            "description": "数一个列表一共有几项、有没有重复，或者有几项包含某个词。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "items": {"type": "array", "items": {"type": "string"}, "description": "要统计的字符串列表"},
-                    "pattern": {"type": "string", "description": "可选；统计包含该子串的项数"}
+                    "items": {"type": "array", "items": {"type": "string"}, "description": "要数的字符串列表"},
+                    "pattern": {"type": "string", "description": "可选，数一下有几项包含这个词"}
                 },
                 "required": ["items"],
             },
@@ -724,14 +730,14 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "把文字内容写到当前工作目录下的文件（会自动建子目录）。"
-                           "题目要求生成文件时用它；path 用相对路径如 answer.txt。",
+            "description": "把文字写进当前目录的文件，子目录会自动建。题目要产物时用它，"
+                           "path 用相对路径，比如 answer.txt。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "相对当前目录的文件路径，如 answer.txt 或 reports/result.md"},
-                    "content": {"type": "string", "description": "要写入文件的完整文字内容"},
-                    "description": {"type": "string", "description": "可选，给这个文件写一句简短的内容简介"}
+                    "path": {"type": "string", "description": "相对路径，比如 answer.txt 或 reports/result.md"},
+                    "content": {"type": "string", "description": "要写进文件的完整内容"},
+                    "description": {"type": "string", "description": "可选，一句话说明这个文件是什么"}
                 },
                 "required": ["path", "content"],
             },

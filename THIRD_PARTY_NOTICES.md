@@ -42,6 +42,19 @@ SOFTWARE.
 ```
 
 The small C# launcher uses only the .NET Framework base class library that
-ships with Windows. Core Python uses only the standard library. Optional
-third-party packages (`Pillow`, `pypdf`) are imported if present and are not
-redistributed here.
+ships with Windows. Core Python uses only the standard library.
+
+## pypdf 7.4.2 (vendored for reading PDF attachments)
+
+- Project: https://github.com/py-pdf/pypdf
+- License: BSD-3-Clause
+- Copyright: Copyright (c) 2006-2008, Mathieu Fenniak and contributors
+- Location in this project: `vendor/pypdf/` and `vendor/pypdf-7.4.2.dist-info/`
+- Full license text: `vendor/pypdf-7.4.2.dist-info/licenses/LICENSE`
+
+`pypdf` was installed into `vendor/` with pip for this course update because
+the Debug Bench tasks include annual reports in PDF form. It is used only as
+a library to extract text from PDFs; no pypdf source was modified.
+
+`Pillow` (optional, for shrinking large images before sending them as data
+URLs) is imported if present in the environment and is not redistributed here.
