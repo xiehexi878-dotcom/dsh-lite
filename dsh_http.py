@@ -11,6 +11,7 @@
 """
 
 import gzip
+import http.cookiejar
 import os
 import queue
 import re
@@ -28,9 +29,30 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36 DSHLite/" + VERSION
 )
 
+# 同一个进程里的网页请求共用 cookie。360 和百度偶尔会先 302 设一个 cookie，
+# 下一次请求再给结果；之前每次新建 opener 不带 cookie，就会一直卡在 302。
+_COOKIE_JAR = http.cookiejar.CookieJar()
+
 
 class HttpFailure(Exception):
     """网络层失败（超时、DNS、TLS 等）。不是 HTTP 4xx/5xx。"""
+
+
+def debug_log(message):
+    """可选的排查日志（只在设置了 DSH_DEBUG_LOG 时写文件）。
+
+    Runner 不显示 Agent 的 stderr，所以排查 TLS/超时问题时可以把这行打开：
+        set DSH_DEBUG_LOG=D:\\runner\\bench-debug.log
+    只记方法、主机和结果，不记 Authorization。平时完全不写。
+    """
+    path = os.environ.get("DSH_DEBUG_LOG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("%.3f %s\n" % (time.time(), str(message).replace("\n", " ")[:2000]))
+    except Exception:
+        pass
 
 
 class Response(object):
@@ -101,7 +123,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _opener(no_redirect=False, use_proxy=True):
-    handlers = [urllib.request.HTTPSHandler(context=make_ssl_context())]
+    handlers = [urllib.request.HTTPCookieProcessor(_COOKIE_JAR),
+                urllib.request.HTTPSHandler(context=make_ssl_context())]
     if use_proxy:
         # getproxies 会读 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY（Windows 也会读注册表）。
         handlers.append(urllib.request.ProxyHandler(urllib.request.getproxies()))
@@ -230,6 +253,12 @@ def request(method, url, headers=None, data=None, timeout=20.0,
         ))
     if not re.match(r"^https?://", url, re.I):
         raise HttpFailure("只支持 http/https 链接：%s" % url[:80])
+    try:
+        _u = urllib.parse.urlsplit(url)
+        _where = "%s://%s%s" % (_u.scheme, _u.netloc, _u.path[:140])
+    except Exception:
+        _where = url[:150]
+    debug_log("HTTP start %s %s timeout=%.1f" % (method, _where, hard_timeout))
 
     q = queue.Queue(1)
 
@@ -294,9 +323,14 @@ def request(method, url, headers=None, data=None, timeout=20.0,
     try:
         kind, payload = q.get(timeout=hard_timeout + 0.6)
     except queue.Empty:
+        debug_log("HTTP TIMEOUT %s %s" % (method, _where))
         raise HttpFailure("请求超时（%.1fs）：%s" % (hard_timeout, url[:120]))
     if kind == "err":
+        debug_log("HTTP ERROR %s %s -> %s" % (method, _where, payload[:200]))
         raise HttpFailure(payload)
+    debug_log("HTTP OK %s %s -> %s (%d bytes)" % (method, _where, payload.status, len(payload.body)))
+    if payload.status in (301, 302, 303, 307, 308):
+        debug_log("HTTP redirect target: %s" % str(payload.headers.get("location", ""))[:160])
     return payload
 
 
@@ -314,6 +348,7 @@ def curl_get(url, timeout=8.0, max_bytes=2 * 1024 * 1024):
     所以这里只在搜索的夸克分支里用一下。curl 同样继承 HTTP(S)_PROXY、
     CURL_CA_BUNDLE 这些环境变量；找不到 curl 就不走这条路。
     """
+    debug_log("CURL start %s" % url[:180])
     import shutil
     import subprocess
     exe = shutil.which("curl.exe") or shutil.which("curl")
@@ -333,7 +368,9 @@ def curl_get(url, timeout=8.0, max_bytes=2 * 1024 * 1024):
     body = p.stdout or b""
     if not body:
         err = (p.stderr or b"").decode("utf-8", "replace").strip().replace("\n", " ")
+        debug_log("CURL ERROR rc=%s %s" % (p.returncode, err[:180]))
         raise HttpFailure("curl 失败（退出码 %s）：%s" % (p.returncode, err[:160]))
+    debug_log("CURL OK %d bytes" % len(body))
     return Response(200, url, {"content-type": "text/html; charset=utf-8"}, body, False)
 
 

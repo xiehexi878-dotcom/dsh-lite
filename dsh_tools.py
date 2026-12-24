@@ -297,8 +297,11 @@ def web_search(query, timeout=SEARCH_TIMEOUT):
     started = time.time()
     deadline = started + max(2.0, min(float(timeout or SEARCH_TIMEOUT), SEARCH_TIMEOUT))
 
-    # 百度对中英文都还行，先试它；失败再换夸克/360。
-    order = ["baidu", "quark", "so"]
+    # 百度对中英文都还行，先试它；失败再换 360。
+    # 注意：不要在这里用 curl 兜底夸克。Windows 自带 curl.exe 是 Schannel 版，
+    # 不读 CURL_CA_BUNDLE/SSL_CERT_FILE；Runner 的临时 CA 下它的 TLS 握手会失败，
+    # Runner 会直接判“无法验证 HTTPS 连接”并中止本题。所有 HTTPS 都走 urllib。
+    order = ["baidu", "so"]
     # 有些模型喜欢带 site: 限定。360 不支持这个语法，百度又容易弹验证，
     # 所以整句搜不到时把 site: 去掉再试一遍。
     queries = [q]
@@ -360,6 +363,7 @@ def web_search(query, timeout=SEARCH_TIMEOUT):
                 _SEARCH_CACHE[ck] = text
                 return text
             except Exception as e:
+                dsh_http.debug_log("SEARCH engine %s failed: %s" % (name, str(e)[:200]))
                 errors.append("%s：%s" % (name, str(e)[:120]))
                 continue
     msg = ("搜索失败：「%s」没有拿到可用结果（%s）。可以换更具体的关键词，"
