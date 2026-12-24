@@ -21,7 +21,7 @@ argv --baseurl / --key / prompt
         ▼
    调平台模型（/chat/completions，stream=false，带 tools）
         │
-        ├── 模型要调工具 ──> 真的执行 web_search / web_fetch / calculate / count_list / write_file
+        ├── 模型要调工具 ──> 真的执行 web_search / web_fetch / calculate / count_list / crypto / write_file
         │                         │
         │                         ▼
         │                   tool 结果作为 role=tool 消息回给模型（下一轮请求）
@@ -48,19 +48,21 @@ dsh-lite/
 ├─ launcher.cs             上面那个壳的源码，只负责原样转交 argv
 ├─ build_launcher.cmd      重新编译 dsh.exe 用
 ├─ dsh_lite.py             主程序：参数、模型循环、轨迹、输出文件
-├─ dsh_tools.py            5 个工具：web_search / web_fetch / calculate / count_list / write_file
+├─ dsh_tools.py            6 个工具：web_search / web_fetch / calculate / count_list / crypto / write_file
+├─ dsh_crypto.py           密码学小工具：编码、古典换位/代换、XOR、RC4、自动候选排序
 ├─ dsh_html.py             纯标准库 HTML 树 + 正文/链接抽取
 ├─ dsh_http.py             带代理/临时 CA 的 HTTP 小封装（含总超时）
 ├─ dsh_attach.py           附件下载、图片转 data URL、docx/xlsx/csv 读取
 ├─ vendor/pypdf/           纯 Python 的 PDF 阅读库（从 pip 装进项目，解压即用）
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
+│  ├─ crypto_test.py       密码学自测 35 项（各经典/编码算法 + 自动层叠）
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
 │  └─ 最近一次验收输出.txt 本次实际跑出来的输出
 ├─ docs/
 │  ├─ 上游参考.md         读过的 DSH 源码文件、提交号、借鉴点
-│  └─ 平台原始日志/       三轮官方 Runner 的原始输出（.txt，含失败两次的 stderr）
+│  └─ 平台原始日志/       各榜单官方 Runner 的原始输出（.txt，含失败轮的 stderr）
 ├─ 平台跑分记录.md         2026-12-24 在 Harness Bench 上两个榜的真实成绩与踩坑
 ├─ 踩坑记录.md             开发过程中真实遇到的小问题，答辩可讲
 ├─ 答辩提纲.md             5 分钟讲解 + 可能被问的问题
@@ -137,7 +139,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 | 模型由平台指定 | 先试 `GET <baseurl>/models` 取第一个聊天模型；取不到用 `DSH_MODEL`，再没有就 `deepseek-chat`。网关通常按临时凭据路由，不认这里也可以 |
 | 继承代理、临时 CA | `dsh_http.make_ssl_context()` 把 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS` 和系统根一起 load；`urllib.request.getproxies()` 读 `HTTP(S)_PROXY`；C# 启动壳不清环境；所有 HTTPS 都走同一个 urllib（不再用 curl 兜底） |
 | prompt 原样保留 | C# 启动壳按 Windows 命令行规则给每个 arg 加引号；Python 只替换 Markdown 附件片段，其余字符不动 |
-| 图片/文件附件 | 图片下载后转 `data:image/...;base64` 的 `image_url`；csv/txt/html/json/docx/xlsx/pptx 抽文字（PDF 可选 `pypdf`）；轨迹用户内容只留 `[附件 N]`，签名链接不进轨迹/日志 |
+| 图片/文件附件 | 图片下载后转 `data:image/...;base64` 的 `image_url`；csv/txt/html/json/docx/xlsx/pptx 抽文字（PDF 用内置 `vendor/pypdf`）；轨迹用户内容只留 `[附件 N]`，签名链接不进轨迹/日志 |
 | `<hb_result>` 结果块 | `json.dumps` 后放在一对标记里；answer 是字符串，outputs 是 `{path,content}` 数组，trace 是绝对 `.jsonl` 路径；只有一个结果块，日志全走 stderr |
 | 严格 JSONL 轨迹 | `seq` 从 0 连续；`system` 的 `turn=0`，其余 `turn=1`；`time` 为 Unix 毫秒；普通记录只有 `seq/turn/time/role/content`；`tool` 记录有 `name`、对象 `arguments`、`result`、可选 `end_time` |
 | 产物提交 | `write_file` 只能写启动目录里面；相对路径用 `/`；自动记 `content` 简介；文件不重复、合计 ≤12 MiB、单项 ≤5 MiB |
@@ -165,9 +167,21 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
   最后一次在 10:00 左右本机复跑时遇到“百度验证码 + 360 无解析结果”而失败（更早网络畅通时通过过；
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
+- `tests/crypto_test.py`：**35/35 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4，以及 base64→Caesar / base64→hex 这种层叠自动识别。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
 详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。
+
+### 密码学解密工具（14:43 新增）
+
+老师新出了密码学题，所以加了第 6 个工具 `crypto(text, method="auto", key="", shift=None)`（实现在新文件 `dsh_crypto.py`）：
+
+- `method="auto"`：先列一层直解（base64/hex/base32/url/morse/binary/A1Z26/Bacon/Polybius/Atbash/Caesar/railfence/Vigenere 自动等），再试常见层叠，按“像不像正常文字”排序；真正明文通常排最前。
+- 单独方法：`base64`、`base32`、`hex`、`base58`、`base85`、`url`、`html`、`unicode`、`morse`、`binary`、`octal`、`a1z26`、`bacon`、`polybius`、`caesar`（可带 shift）、`rot13`、`rot47`、`atbash`、`affine`、`railfence`（可带 rails）、`vigenere`（key）、`columnar`、`keyboard`、`xor`、`rc4`、`analyze`。
+- base64 解出来是二进制时，不再只说“失败”，会返回字节数、开头 hex、熵和常见文件魔数提示（zip/gzip/pdf/OpenSSL 等），让模型知道是不是还要下一层密钥。
+- **顺带修了两个降低准确率的问题**：`dsh_http.py` 原来把 socket 读超时硬封在 25 秒，`dsh_lite.ModelClient.chat` 又把单次模型请求封在 70 秒。Crypto 题模型要多想一会儿，常常 30~120 秒才回第一个字节，于是被我们自己的客户端掐断。现在 socket 上限跟着这次请求的总时限，单次模型请求在长预算（`DSH_BUDGET>=300`）下最多等 120 秒；普通榜单仍是原来的 65 秒单次上限。
+
+**真实 Crypto Bench 情况（不粉饰）**：`crypto-bench@v1` 共 100 题，每轮随机 1 题，单题 900 秒。我交的 4 轮抽到 `c-028`、`c-076`、`c-042`、`c-070`，全都是同一种“大段高熵 base64 密文 + 一个业务问题”，题干没有给算法、密钥或口令。模型用 `crypto(auto)`、`analyze`、`xor`、`rc4` 试过也没解开，并且前四次都没能在客户端超时前交出最终答案，**账号当前 Crypto Bench 是 0.00%（当时第 15 名，榜单上的参赛者也全是 0.00%）**。所以这次能确认的是“工具覆盖和自测准确性提升了”，不能说 Crypto Bench 分数已经提高。要有突破，需要老师补充这类密文的算法/密钥，或后再做更深一步的密码分析。
 
 ### 真实平台跑分（2026-12-24，WebSearch Bench v1，5 题）
 
@@ -193,7 +207,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 
 - 系统提示从那种分点很齐的“总—分—总”改成口语短句（“手头这些工具”“平时做题的习惯”），
   强调“像平时在聊天里回消息一样简短自然，别每套题都用小标题、序号、加粗和‘综上所述’”。
-- 五个工具的 description、收尾催促语也改成了直白的人话；收尾时不再用“【现在开始最终回答】”这种模板腔。
+- 工具 description、收尾催促语也改成了直白的人话；收尾时不再用“【现在开始最终回答】”这种模板腔。
 - 补了代码题提示（不用上网，先看输入输出和边界情况）。
 - 把 `pypdf` 装进 `vendor/`（之前环境没有，PDF 年报读不了）；360 搜索超时后再多试一次。
 
@@ -219,6 +233,7 @@ Debug 第一轮的两题分别是澳大利亚税务局 GST 年报比较（标准
 - `vendor/` 里带了 `pypdf`，能读文字版 PDF；扫描版 PDF（图片）和特别复杂的表格还是不行。
 - 若平台网关不支持 `tools`，会自动退回无工具模式尽量答题，但这时就不会有 search/fetch 轨迹了（正常平台是支持的）。
 - 成绩并不高，但都正常交了：WebSearch v1 最好 2/5（40%）、v2 5/15（33.33%）、Debug 平均 50%（最近一轮 2/2）。模型搜不到关键数字/原文时会绕很多轮或猜；收尾指令保证的是交正常答案，不保证正确。
+- 密码学工具能解常见编码/古典密码/简单 XOR/RC4（有 key）；**没有 key 的现代高熵密文解不了**。Crypto Bench 的 4 次随机题都是高熵密文、题干没有给算法/密钥，目前账号 0.00%（当时榜单所有参赛者也都是 0.00%）。这部分能力有待继续补。
 - 这是一个小作业的实现，不要拿它去当生产环境里的通用智能体。
 
 ## 8. 为什么说它“像学生自己写的”

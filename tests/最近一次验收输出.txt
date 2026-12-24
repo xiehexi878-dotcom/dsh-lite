@@ -1,35 +1,73 @@
 dsh-lite 最近一次验收输出（真实运行输出，未改结果）
-整理时间（本机）：2026-12-24 11:20:41
+整理时间（本机）：2026-12-24 15:16:37
 Python：3.13.13 / Windows 11
 
 说明：
-- 离线 15 项是稳定门禁，改完口语化提示词、vendor/pypdf、360 重试之后，本文件记录的结果是 15/15 通过。
-- 代理 + 临时 CA 预检验证通过（2 次 CONNECT，模型调用 1 次）。
-- 另一个真实联网用例 real_web_search_flow 依赖百度/360 当下不弹验证码；本轮没有重跑它，之前网络畅通时通过过，官方平台里也有多次真实搜索命中。
-- 平台实跑成绩见项目根目录 平台跑分记录.md（Debug Bench 两轮平均 50%，WebSearch Bench v2 33.33%）。
+- 14:43 之后新增 crypto 工具，并修复了 25 秒 socket 上限和 70 秒单次模型请求上限（长预算下 call_cap=120 秒）。
+- 离线 15 项协议测试：15/15 通过；密码学自测：35/35 通过；代理 + 临时 CA 预检：通过。
+- Crypto Bench 实交 4 轮，抽到的都是高熵密文、题干无算法/密钥提示，未解出；账号 0.00%，详见 平台跑分记录.md。
 
-================ [离线稳定门禁] python tests/run_tests.py --offline ================
+================ [离线协议测试] python tests/run_tests.py --offline ================
 dsh-lite 本地验收  root=D:\runner\dsh-lite
-mock gateway: http://127.0.0.1:62488/v1
-[PASS] simple_write_file             3.97s  5 条记录，输出 answer.txt，reasoning_content 已回传
-[PASS] multi_tool_and_calculate      3.98s  一次返回两个 tool_calls，两个结果都回给了模型
-[PASS] web_fetch_local_pipeline      5.26s  web_fetch 抽取了标题/正文，剔除了导航，轨迹里带了页面原文
-[PASS] multimodal_attachment         5.17s  image_url(data URL) 已发送；CSV 文本进入上下文；轨迹 replaced 为 [附件 N]
-[PASS] tool_argument_error_and_404   5.19s  坏 JSON 参数和 404 都变成可读的 tool 结果，再回给模型
-[PASS] unsupported_tools_fallback    3.94s  网关报 tools 不支持时自动退回无工具模式，仍吐出合规结果
-[PASS] gateway_500_fails_cleanly     8.78s  500 -> 重试 3 次 -> stderr 写原因，退出码 1，无结果标记
-[PASS] empty_then_final              3.93s  空正文没有写进轨迹，提醒一次后拿到答案
-[PASS] force_final_drops_tools_with_instruction  3.91s  收尾轮不再带 tools，并追加中文“停止搜索直接作答”指令，模型返回正常正文
+mock gateway: http://127.0.0.1:63084/v1
+[PASS] simple_write_file             3.98s  5 条记录，输出 answer.txt，reasoning_content 已回传
+[PASS] multi_tool_and_calculate      3.94s  一次返回两个 tool_calls，两个结果都回给了模型
+[PASS] web_fetch_local_pipeline      5.13s  web_fetch 抽取了标题/正文，剔除了导航，轨迹里带了页面原文
+[PASS] multimodal_attachment         5.21s  image_url(data URL) 已发送；CSV 文本进入上下文；轨迹 replaced 为 [附件 N]
+[PASS] tool_argument_error_and_404   5.20s  坏 JSON 参数和 404 都变成可读的 tool 结果，再回给模型
+[PASS] unsupported_tools_fallback    3.92s  网关报 tools 不支持时自动退回无工具模式，仍吐出合规结果
+[PASS] gateway_500_fails_cleanly     8.56s  500 -> 重试 3 次 -> stderr 写原因，退出码 1，无结果标记
+[PASS] empty_then_final              3.95s  空正文没有写进轨迹，提醒一次后拿到答案
+[PASS] force_final_drops_tools_with_instruction  3.93s  收尾轮不再带 tools，并追加中文“停止搜索直接作答”指令，模型返回正常正文
 [PASS] dsml_normal_phase_executes    5.19s  正常阶段把单/双竖线 DSML 文本解析回 tool_call 并真的执行
-[PASS] forced_final_ignores_dsml     3.96s  收尾阶段忽略 DSML、不执行、不提交；再催一次后拿到正常“42”
-[PASS] forced_final_cancels_standard_tool_calls  3.93s  收尾阶段标准 tool_calls 也被闭合为“已取消”，无悬空调用、不产生副作用
-[PASS] prompt_exact_and_unicode      2.72s  dsh.exe 传递引号/反斜杠/换行/emoji/尾随空格，prompt 原样保留
+[PASS] forced_final_ignores_dsml     4.00s  收尾阶段忽略 DSML、不执行、不提交；再催一次后拿到正常“42”
+[PASS] forced_final_cancels_standard_tool_calls  3.96s  收尾阶段标准 tool_calls 也被闭合为“已取消”，无悬空调用、不产生副作用
+[PASS] prompt_exact_and_unicode      2.71s  dsh.exe 传递引号/反斜杠/换行/emoji/尾随空格，prompt 原样保留
 [SKIP] real_web_search_flow         (需要外网，--offline 跳过)
-[PASS] usage_error                   0.20s  缺参数 -> 退出码 2 + 用法说明，且不打印 key
-[PASS] direct_python_entry           2.71s  python dsh_lite.py ... 的备用入口也能通过校验
+[PASS] usage_error                   0.19s  缺参数 -> 退出码 2 + 用法说明，且不打印 key
+[PASS] direct_python_entry           2.61s  python dsh_lite.py ... 的备用入口也能通过校验
 ---- 通过 15，失败 0，跳过 1 ----
 
 
-================ python tests/proxy_ca_test.py ================
-[PASS] CONNECT 走了 2 次，代理认证通过；临时 CA 生效；模型调用 1 次；用时 2.9s
+================ [密码学测试] python tests/crypto_test.py ================
+[PASS] base64 -> 'flag{this_is_a_test}'
+[PASS] base64url -> 'flag{this_is_a_test}'
+[PASS] base32 -> 'flag{base32}'
+[PASS] hex -> 'flag{test}'
+[PASS] url -> 'flag{url}'
+[PASS] rot13 -> 'hello world'
+[PASS] atbash -> 'this is a test'
+[PASS] caesar shift -> 'shift=3 解密：\nHELLO WORLD'
+[PASS] caesar no shift -> '没给位移，按英语像不像排的前 8 个（shift 是加密时的前移量）：\n1. shift 3 -> HELLO WORLD\n2. shift 13 -> XUBBE MEHBT\n3. shift 16 -> URYYB JBEYQ\
+[PASS] morse -> 'HELLO WORLD'
+[PASS] binary -> 'Hello'
+[PASS] a1z26 -> 'HELLO'
+[PASS] bacon -> 'HI'
+[PASS] polybius -> 'THESE'
+[PASS] affine direct -> 'affine 自动试（a,b）。按像不像排的前 5：\n1. a=5,b=8\n   HELLO WORLD\n2. a=9,b=0\n   ZGHHA QATHR\n3. a=11,b=1\n   STIIH NHGIC\n4. a=1
+[PASS] railfence -> 'WEAREDISCOVEREDFLEEATONCE'
+[PASS] vigenere -> 'ATTACKATDAWN'
+[PASS] keyboard -> "左移一格：\nhello world\n右移一格：\nkt''[ r[y'g"
+[PASS] xor single -> 'xor 单字节自动试（英文/中文）：\n1. key=0x55（hex输入）\n   flag{xor}\n2. key=0x53（hex输入）\n   `jga}~it{\n3. key=0x49（文本输入）\n   zzzpz}z{{
+[PASS] xor single from base64 -> 'xor 单字节自动试（英文/中文）：\n1. key=0x55（base64输入）\n   flag{xor}\n2. key=0x30（文本输入）\n   䩽[好䐄奿当\n3. key=0x53（base64输入）\n   `jga}~
+[PASS] rc4 -> 'flag{rc4}'
+[PASS] base64 binary info -> 'base64 本身能解开，但256 字节二进制，不是可直接读的文字；前 32 字节 hex：000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f；熵=8.00/8
+[PASS] rot47 -> 'flag{rot47}'
+[PASS] reverse -> '{reversed}'
+[PASS] auto caesar top -> '输入：11 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [38] 输入 -> caesar(-3)\n  HELLO WORLD\n- [27] 输入 -> r
+[PASS] auto atbash -> '输入：14 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [41] 输入 -> atbash\n  this is a test\n- [27] 输入 -> ca
+[PASS] auto base64 -> "输入：28 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [89] 输入 -> base64\n  flag{this_is_a_test}\n- [21] 输入
+[PASS] auto hex -> '输入：20 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [73] 输入 -> hex\n  flag{test}\n- [25] 输入 -> rot47\n  
+[PASS] auto base32 -> '输入：24 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [71] 输入 -> base32\n  flag{base32}\n- [29] 输入 -> vige
+[PASS] auto morse -> '输入：43 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [38] 输入 -> morse\n  HELLO WORLD\n- [23] 输入 -> keyboa
+[PASS] auto railfence -> "输入：25 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [34] 输入 -> rot47\n  (tr#{%tt#s$~ttutp~rpx'st}\n- [18
+[PASS] auto layered b64 caesar -> "输入：16 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [25] 输入 -> base64\n  KHOOR ZRUOG\n- [22] 输入 -> keybo
+[PASS] auto layered b64 hex -> '输入：28 个字符；可打印 100%；汉字 0 个。\n自动试出的候选（可能只是候选，自己再看哪个像正常话）：\n【一层直解】\n- [22] 输入 -> base64\n  666c61677b746573747d\n- [21] 输入
+[PASS] analyze -> '长度 11；字母 10 个；数字 0 个；空格 1 个；汉字 0 个。\n字符集： ehlo\n字母频率最高：l=4 h=2 e=2 o=2\n重合指数 IC=0.200（英语通常约 0.066，维吉尼亚会更低）\n建议：不知道是什么就 
+[PASS] unknown method -> '不认识的 method：whatever。可用：auto、base64、base32、hex、base58、base85、url、html、unicode、morse、binary、octal、decimal、a1z26、bacon、po
+---- 通过 35，失败 0 ----
+
+
+================ [代理 + 临时 CA] python tests/proxy_ca_test.py ================
+[PASS] CONNECT 走了 2 次，代理认证通过；临时 CA 生效；模型调用 1 次；用时 2.7s
 

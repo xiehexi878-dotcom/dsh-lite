@@ -267,7 +267,10 @@ def request(method, url, headers=None, data=None, timeout=20.0,
             op = _opener(no_redirect=no_redirect, use_proxy=use_proxy)
             req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
             # socket 层的超时；整体时限由外面的 join 控制。
-            sock_timeout = max(1.0, min(hard_timeout, 25.0))
+            # 模型是整段 reasoning 生成完才回包，难题可能要 30~60 秒才来第一字节；
+            # 以前这里额外封顶 25 秒，导致 Crypto 长题被自己掐断（并不是平台超时）。
+            # 普通网页请求的 hard_timeout 本来就只有 12~14 秒，不受影响。
+            sock_timeout = max(1.0, hard_timeout)
             try:
                 resp = op.open(req, timeout=sock_timeout)
             except urllib.error.HTTPError as e:

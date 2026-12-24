@@ -16,6 +16,7 @@ import urllib.parse
 
 import dsh_http
 import dsh_html
+import dsh_crypto
 
 # pypdf 是纯 Python 的，放在项目的 vendor/ 里，这样解压 zip 就能读 PDF 年报，
 # 不用另外 pip install。没有 vendor 也照常运行（只是 PDF 读不了）。
@@ -655,12 +656,16 @@ def run_tool(name, args, timeout=None, write_handler=None):
             return calculate(str(a.get("expression", "")))
         if name == "count_list":
             return count_list(a.get("items"), a.get("pattern"))
+        if name == "crypto":
+            return dsh_crypto.crypto_tool_result(
+                str(a.get("text", "")), a.get("method", "auto"),
+                str(a.get("key", "") or ""), a.get("shift"))
         if name == "write_file":
             if write_handler is None:
                 return "write_file 失败：当前上下文不能写文件。"
             return write_handler(a.get("path", ""), a.get("content", ""),
                                  a.get("description", ""))
-        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、write_file。" % name
+        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、crypto、write_file。" % name
     except Exception as e:
         return "工具 %s 运行出错：%s: %s" % (name, type(e).__name__, str(e)[:250])
 
@@ -740,6 +745,26 @@ TOOLS = [
                     "description": {"type": "string", "description": "可选，一句话说明这个文件是什么"}
                 },
                 "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "crypto",
+            "description": "密码学/编码解码小工具。能解 base64、base32、hex、base58、url、morse、binary、"
+                           "a1z26、bacon、polybius、caesar、rot13、atbash、affine、railfence、"
+                           "vigenere、columnar、keyboard、xor、rc4 等；method=auto 会自动试常见层叠并按"
+                           "像不像正常文字排行。不知道是什么就用 auto，再把密文原样贴给 text。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "密文或编码串，别自己删掉 =、空格、换行"},
+                    "method": {"type": "string", "description": "可选：auto（默认）或具体方法，如 base64、hex、caesar、morse、railfence、vigenere、xor、analyze"},
+                    "key": {"type": "string", "description": "可选：密钥/位移/栅栏数，比如 vigenere 的 LEMON、railfence 的 3、rc4/xor 的 key"},
+                    "shift": {"type": "integer", "description": "可选：凯撒密码的位移（返回解密结果时往回移）"}
+                },
+                "required": ["text"],
             },
         },
     },

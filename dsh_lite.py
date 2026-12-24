@@ -56,6 +56,7 @@ SYSTEM_PROMPT = """你是 dsh-lite，一个在 Windows 命令行里干活的小�
 - web_fetch(url)：打开网页看正文
 - calculate(expression)：算算式
 - count_list(items, pattern?)：数一个列表有几项、有没有重复，或者有几项包含某个词
+- crypto(text, method?, key?, shift?)：解密码和编码，base64/hex/morse/caesar/railfence/vigenere/xor 这些都行
 - write_file(path, content, description?)：往当前目录写文件
 
 平时做题的习惯：
@@ -65,8 +66,10 @@ SYSTEM_PROMPT = """你是 dsh-lite，一个在 Windows 命令行里干活的小�
 4. 数字、日期、范围、计数要逐项核对；能算的用 calculate / count_list，别凭感觉估。
 5. 题目要你把结果写成文件，就用 write_file 写到当前目录（相对路径）。没要求就别生成多余文件。
 6. 代码题、逻辑题不用上网。先看清题目要什么，拿几个边界例子在脑子里过一遍；要改代码就把改好的那段写清楚，要写文件就用 write_file。
-7. 最后回答用题目要求的那种语言，像平时在聊天里回消息一样简短自然。别每道题都套小标题、序号、加粗和“综上所述”；问什么答什么，要来源就用一两句话说明依据。
-8. 工具要用平台给的工具调用机制，别自己把工具调用写进正文。该收尾时直接给最终答案。
+7. 密码/编码题别硬猜：把密文原样交给 crypto(text, method="auto")。它会先列一层直解，再列多层组合，按像不像正常文字排；看着像人话/像 flag 的那个一般就是对的。题目给了 key、位移或栅栏数，就用 key/shift 指定再试一次。解完自己通读一遍，不要照着乱码抄。如果题面只有一个虚构公司名、货品和一大串密文，网上多半搜不到，别把轮次花在搜索公司名上。
+8. 最后回答用题目要求的那种语言，像平时在聊天里回消息一样简短自然。别每道题都套小标题、序号、加粗和“综上所述”；问什么答什么，要来源就用一两句话说明依据。
+9. 交之前再看一眼题目要的格式：要整数、要名字、要全大写、要写文件，就照那个来，别多写解释。答案要明文就给明文，不要把密文或整段推理贴上去。
+10. 工具要用平台给的工具调用机制，别自己把工具调用写进正文。该收尾时直接给最终答案。
 
 今天是 __DATE__。"""
 
@@ -507,7 +510,9 @@ class ModelClient(object):
             remain = call_deadline - time.time()
             if remain < 1.5:
                 raise ModelError("时间不够，没法再请求模型")
-            tmo = max(1.0, min(70.0, remain - 0.3))
+            # 不再把单次请求偷偷封顶 70 秒：Crypto 的大材料会让模型想超过
+            # 一分钟，外层 call_timeout 已经给了 120 秒上限，这里按它来。
+            tmo = max(1.0, remain - 0.3)
             try:
                 resp = dsh_http.post_json(self.chat_url, payload, self.key, timeout=tmo,
                                           max_bytes=4 * 1024 * 1024)
@@ -759,6 +764,11 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
                    "直接按题目要求写答案，用题目那种语言，像平时回消息一样简短自然，"
                    "别套小标题和模板腔。就算没查全，也给一个最可能的具体答案。"
                    "别再调用工具，也别把工具调用那些标记写出来。")
+    # 普通榜单是 150 秒预算，模型一般十几秒就回来了。Crypto Bench 单题
+    # 900 秒，我们用 DSH_BUDGET 放宽到 600 秒时，模型遇到难密文会想更久；
+    # 这时每次请求给到 120 秒，不然刚把 25 秒 socket 问题修好又被 65 秒掐掉。
+    budget_total = deadline - START_WALL
+    call_cap = 120.0 if budget_total >= 300.0 else 65.0
     while True:
         round_no += 1
         if round_no > hard_cap:
@@ -775,10 +785,10 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             nudges += 1
             log("进入最终回答阶段：工具已停用，并追加了“停止搜索、直接作答”的指令")
         if force_final:
-            call_timeout = max(4.0, min(70.0, remain - 3.5))
+            call_timeout = max(4.0, min(call_cap, remain - 3.5))
         else:
             # 要留出执行工具 + 把工具结果交回模型的时间
-            call_timeout = max(4.0, min(65.0, remain - 24.0))
+            call_timeout = max(4.0, min(call_cap, remain - 24.0))
         log("第 %d 轮：请求模型（%s，本次最多等 %.0fs，剩余 %.0fs）" % (
             round_no, "只要最终答案" if force_final else "允许调用工具", call_timeout, remain))
         tools_for_call = dsh_tools.TOOLS if (tools_supported and not force_final) else None
