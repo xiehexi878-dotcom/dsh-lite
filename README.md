@@ -53,12 +53,14 @@ dsh-lite/
 ├─ dsh_http.py             带代理/临时 CA 的 HTTP 小封装（含总超时）
 ├─ dsh_attach.py           附件下载、图片转 data URL、docx/xlsx/csv 读取
 ├─ tests/
-│  ├─ run_tests.py         本地模拟网关的端到端测试（12 个场景）
+│  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
 │  └─ 最近一次验收输出.txt 本次实际跑出来的输出
 ├─ docs/
-│  └─ 上游参考.md         读过的 DSH 源码文件、提交号、借鉴点
+│  ├─ 上游参考.md         读过的 DSH 源码文件、提交号、借鉴点
+│  └─ 平台原始日志/       三轮官方 Runner 的原始输出（.txt，含失败两次的 stderr）
+├─ 平台跑分记录.md         2026-12-24 在 Harness Bench 上三轮的真实成绩与踩坑
 ├─ 踩坑记录.md             开发过程中真实遇到的小问题，答辩可讲
 ├─ 答辩提纲.md             5 分钟讲解 + 可能被问的问题
 └─ 实训报告模板.md         交作业用的一页纸（姓名学号自己填）
@@ -132,7 +134,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 | 一条可直接执行的命令，自动完成并退出 | `dsh.exe --baseurl … --key … prompt "…"`，纯命令行，不读 stdin、不弹窗、不等人确认 |
 | 非流式调 `/chat/completions` | `ModelClient.chat()` 发 `stream:false`，按完整 JSON 解析 `choices[0].message` |
 | 模型由平台指定 | 先试 `GET <baseurl>/models` 取第一个聊天模型；取不到用 `DSH_MODEL`，再没有就 `deepseek-chat`。网关通常按临时凭据路由，不认这里也可以 |
-| 继承代理、临时 CA | `dsh_http.make_ssl_context()` 把 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS` 和系统根一起 load；`urllib.request.getproxies()` 读 `HTTP(S)_PROXY`；启动壳和 curl 子进程都不清环境 |
+| 继承代理、临时 CA | `dsh_http.make_ssl_context()` 把 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS` 和系统根一起 load；`urllib.request.getproxies()` 读 `HTTP(S)_PROXY`；C# 启动壳不清环境；所有 HTTPS 都走同一个 urllib（不再用 curl 兜底） |
 | prompt 原样保留 | C# 启动壳按 Windows 命令行规则给每个 arg 加引号；Python 只替换 Markdown 附件片段，其余字符不动 |
 | 图片/文件附件 | 图片下载后转 `data:image/...;base64` 的 `image_url`；csv/txt/html/json/docx/xlsx/pptx 抽文字（PDF 可选 `pypdf`）；轨迹用户内容只留 `[附件 N]`，签名链接不进轨迹/日志 |
 | `<hb_result>` 结果块 | `json.dumps` 后放在一对标记里；answer 是字符串，outputs 是 `{path,content}` 数组，trace 是绝对 `.jsonl` 路径；只有一个结果块，日志全走 stderr |
@@ -157,26 +159,48 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 
 ## 6. 自测结果（本次实际跑出来的）
 
-- `tests/run_tests.py`：**12/12 通过**（含一次真实的“百度/360 搜索 → 打开华工官网 → 给最终答案”）。
+- `python tests\run_tests.py --offline`：**15/15 通过**（写文件、多工具、多模态、错误处理、DSML 收尾回归等）。
+- `python tests\run_tests.py`（全量 16 项）：联网的 1 项 `real_web_search_flow` 需要百度/360 当下不弹验证码；
+  最后一次在 10:00 左右本机复跑时遇到“百度验证码 + 360 无解析结果”而失败（更早网络畅通时通过过；
+  当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
-- 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
+- 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
 详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。
+
+### 真实平台跑分（2026-12-24，WebSearch Bench v1，5 题）
+
+我把三轮真实记录放在 [`平台跑分记录.md`](平台跑分记录.md) 里，摘要：
+
+| 轮次 | 跑分 ID | 执行情况 | 正确 | 准确率 |
+|---|---|---|---:|---:|
+| 09:10 | `run_da54ellynmjrirw2sckwjd3263` | 5/5 提交（中途 `--resume` 过一次） | 1/5 | 20.00% |
+| 09:30 | `run_wgvdlpux3iyssblzocxujxnpd4` | 执行成功 3、执行失败 2 | 2/5 | 40.00% |
+| 09:49 | `run_avxj5dldsytpgi4q3bqxo2c4cd` | **5/5 成功，0 超时/格式错误/执行失败** | **2/5** | **40.00%** |
+
+第三轮综合榜页面显示 `dsh.exe 40.00 第 76 名`（后续别人提交名次会变）。正确两题是：
+北京中轴线世界遗产（2024 / 1714 /《考工记》）和 SI 词头（ronna/R、quecto/q）。
+平台预检三轮都显示“预检通过，输入输出格式正常，已验证平台模型调用”；第三轮 5 题全部完成评判且没有 `output_error`。
+
+**真实跑分救了我们两次**：① Windows 自带 curl 不认 Runner 的临时 CA，导致首轮第 1 题 TLS 失败；
+② 模型到收尾轮会把工具调用写成 `<｜DSML｜ calls>` 文本，被当成答案提交（首轮 4 题都栽在这里）。
+最终版已修掉这两个问题，但后三题答案仍不对——那是搜索质量和题目难度的问题，不是轨迹格式问题。
 
 ## 7. 已知不足（不藏着）
 
 - 这不是官方 DSH，也没有它的插件系统、浏览器、文件编辑等能力；只实现了这个作业需要的“模型 + 工具循环 + 轨迹 + 产物”。
-- `web_search` 是抓公开搜索页，没有付费搜索 API：百度请求太频繁会弹验证码，夸克偶尔也会；这时会换 360。极端情况下全部失效，工具会如实返回“搜索失败”，让模型换个问法，不会伪造结果。
+- `web_search` 是抓公开搜索页，没有付费搜索 API：百度请求太频繁会弹验证码，这时会换 360（夸克的 curl 兜底已撤掉，因为 Windows 的 curl 是 Schannel 版、不认临时 CA，会触发 Runner 中止）。极端情况下全部失效，工具会如实返回“搜索失败”，让模型换个问法，不会伪造结果。
 - 不执行网页 JS。需要登录、点“展开”或用前端渲染的页面，`web_fetch` 只能拿到静态 HTML 的部分。
 - 工具是顺序执行的（没做 DSH 那样的并行工具调用优化）。
 - PDF 文字依赖可选的 `pypdf`；没有它就只能告诉模型读不了这份 PDF。
 - 若平台网关不支持 `tools`，会自动退回无工具模式尽量答题，但这时就不会有 search/fetch 轨迹了（正常平台是支持的）。
+- 真实平台只答对了 2/5（40%）：模型在搜不到关键数字时会绕很多轮，甚至把没查到的说成无法确认；收尾指令能保证交正常答案，但保证不了正确。
 - 这是一个小作业的实现，不要拿它去当生产环境里的通用智能体。
 
 ## 8. 为什么说它“像学生自己写的”
 
 - 代码按“能否在 Windows 上一次跑通”来写，注释是中文大白话，也有写得笨的地方（比如用 `queue.Queue` 给 HTTP 套总超时）。
-- `踩坑记录.md` 里记的都是这次真实碰到的坑：urlopen 单个 socket 的超时管不住慢站、Windows 下管道输出编码、百度一连串搜索弹验证、夸克用 urllib 挂着但 curl 能通……
+- `踩坑记录.md` 里记的都是这次真实碰到的坑：urlopen 单个 socket 的超时管不住慢站、Windows 下管道输出编码、百度一连串搜索弹验证、curl 不认临时 CA、模型把工具调用写成 DSML 文本被误当答案……
 - 有本地模拟网关和“挑刺版”校验器，先自己把 `seq`、`turn`、`end_time`、重复字段这些查一遍，不给平台添麻烦。
 - 原样保留了 DSH 的贡献说明：上游是 MIT，参考列表和提交号写在 `docs/上游参考.md`。如果要交完整 DSH 改造版，这份可以当作协议层的最小实现/对照实现。
 
