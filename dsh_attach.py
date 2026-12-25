@@ -201,8 +201,9 @@ def _image_data_url(data, content_type):
     mime = _image_mime(data, content_type)
     raw = data
     try:
-        from PIL import Image  # type: ignore
+        from PIL import Image, ImageOps  # type: ignore
         im = Image.open(io.BytesIO(data))
+        im = ImageOps.exif_transpose(im)
         w, h = im.size
         need_shrink = (len(data) > 1_500_000 or max(w, h) > 2048 or w * h > 2_500_000)
         if need_shrink:
@@ -269,6 +270,92 @@ def _extract_file_text(data, content_type, filename, kind, limit=6500):
         pass
     return "[二进制文件，%d 字节，类型 %s，未能解析成文字。]" % (
         len(data), (content_type or "未知").split(";")[0])
+
+
+def _ooxml_images(data, kind, max_images=4):
+    """Return [{data,mime,name}] for images embedded in docx/xlsx/pptx."""
+    if kind not in ("docx", "xlsx", "pptx"):
+        return []
+    prefixes = {"docx": "word/media/", "xlsx": "xl/media/", "pptx": "ppt/media/"}
+    prefix = prefixes[kind]
+    out = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = sorted(n for n in z.namelist()
+                           if n.startswith(prefix) and
+                           os.path.splitext(n)[1].lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif"))
+            for name in names:
+                if len(out) >= max_images:
+                    break
+                try:
+                    raw = z.read(name)
+                    if len(raw) < 300:
+                        continue
+                    mime = _image_mime(raw, "")
+                    if mime == "application/octet-stream":
+                        continue
+                    from PIL import Image  # type: ignore
+                    im = Image.open(io.BytesIO(raw))
+                    if min(im.size) < 64:
+                        continue
+                    out.append({"data": raw, "mime": mime, "name": name})
+                except Exception:
+                    continue
+    except Exception:
+        return []
+    return out
+
+
+def _pdf_page_images(data, max_images=4):
+    """Image-only/scanned pages: give the model the page image itself.
+
+    Only pages with little extractable text are returned. Textful PDFs keep
+    using the cheaper text path; scanned PDFs otherwise had no readable text.
+    """
+    try:
+        import dsh_tools  # makes vendored pypdf importable
+        from pypdf import PdfReader  # type: ignore
+        from PIL import Image  # type: ignore
+    except Exception:
+        return []
+    out = []
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        for pno, page in enumerate(reader.pages):
+            if len(out) >= max_images:
+                break
+            try:
+                txt = page.extract_text() or ""
+            except Exception:
+                txt = ""
+            if len(txt.strip()) > 600:
+                continue
+            try:
+                page_imgs = list(page.images)
+            except Exception:
+                page_imgs = []
+            got = 0
+            for img in page_imgs:
+                if len(out) >= max_images or got >= 2:
+                    break
+                try:
+                    raw = img.data
+                    if not raw or len(raw) < 300:
+                        continue
+                    mime = _image_mime(raw, "")
+                    if mime == "application/octet-stream":
+                        continue
+                    im = Image.open(io.BytesIO(raw))
+                    if min(im.size) < 120:
+                        continue
+                    out.append({"data": raw, "mime": mime,
+                                "name": "page%d-%s" % (pno + 1, getattr(img, "name", "image"))})
+                    got += 1
+                except Exception:
+                    continue
+    except Exception:
+        return []
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +433,24 @@ def prepare_attachments(attachments, deadline, log=None):
             continue
         text = _extract_file_text(data, ct, att.get("filename") or "", kind)
         text = text or "（没有可读文字）"
+        extra_imgs = []
+        extra_kind = ""
+        if kind in ("docx", "xlsx", "pptx"):
+            extra_imgs = _ooxml_images(data, kind, max_images=4)
+            extra_kind = "内嵌图片"
+        elif kind == "pdf" and len(text.strip()) < 800:
+            extra_imgs = _pdf_page_images(data, max_images=4)
+            extra_kind = "扫描/少文字页图片"
+        attached_names = []
+        for ex in extra_imgs:
+            try:
+                images.append(_image_data_url(ex["data"], ex.get("mime") or ""))
+                attached_names.append(ex.get("name") or "image")
+            except Exception as e:
+                failures.append("%s 内嵌图片处理失败：%s" % (label, str(e)[:100]))
+        if attached_names:
+            text += "\n\n[%s，已附在消息里的图片 %d 张：%s]" % (
+                extra_kind, len(attached_names), "、".join(attached_names)[:300])
         notes.append("【%s】文件 %s（%s，%d 字节）\n%s\n【%s 结束】" % (
             label, att.get("filename") or "未命名", (ct or kind).split(";")[0],
             len(data), text[:6500], label))

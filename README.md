@@ -61,6 +61,7 @@ dsh-lite/
 │  ├─ crypto_test.py       密码学自测 38 项（各经典/编码算法 + 自动层叠）
 │  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 34 项
 │  ├─ tavily_test.py       Tavily 接入离线测试 8 项
+│  ├─ multimodal_test.py   扫描 PDF/Office 内嵌图片/多图 parts 离线测试 16 项
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
 │  └─ 最近一次验收输出.txt 本次实际跑出来的输出
@@ -183,12 +184,13 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 | `hill-cipher` | 题面明确写 Hill 密码、Hill 密钥恢复 | `references/hill-notes.md`（模256矩阵、已知明文、假解坑） |
 | `debug-data-qa` | 年报/报表/台账找错、比较、精确统计（Debug Bench 型） | `references/checklist.md`（列、单位、边界条件） |
 | `python-computation` | 自定义算法、穷举、解析、复杂计算或验证中间结果 | `references/recipes.md`（候选筛选、日期/计数/密码小模板） |
+| `multimodal-reading` | 题目带图片、截图、图表、扫描 PDF，或图片型 Office 附件 | `references/checklist.md`（图例、单位、页面/内嵌图片核对） |
 
 工具上新增：`skill(name)` 返回完整 `<skill_content name="...">…`（带 resource base 路径）；`read_file(path)` 只能读
 当前工作目录或项目目录内的文本，默认最多 30000 字。系统提示/技能目录都不直接写答案，也不会把技能全文一开始就塞进 context。
 再新增 `run_python(code, timeout?)`：在当前目录跑一小段真实 Python（默认 8 秒，最多 60 秒），可 import 项目里的 `dsh_crypto`；
 用来做自定义密码循环、候选验证、日期/单位/表格计算。结果截断到 5000 字，stderr 和 exit code 都回给模型。
-`tests/skills_test.py` 用 34 项检查了目录只含摘要、五份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
+`tests/skills_test.py` 用 34 项检查了目录只含摘要、六份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
 
 **12/25 晚实跑**：用新版通用提示+技能目录跑了 `/run_jvyclzsi3huhki643xejb3fhoz`（续跑，题号 `c-7DC955`，Hill）。
 从平台调试日志能看到模型先调用 `skill("hill-cipher")`、再 `read_file(.../references/hill-notes.md)`，之后才按笔记里的提示做
@@ -250,6 +252,16 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 - 用真实 trace 的字符量做离线回放：`c-39FFA9` 的累计输入字符约降 **23%**，旧 WebSearch 错题约降 **23%**。
   这是字符级估算，不是平台 Token 实测；下一次官方跑分才能看实际值与正确率的影响。
 
+### 多模态再补强（12/25）
+
+原来已经能把 prompt 里的图片转为 `image_url` data URL；这次补上两个真实缺口：
+
+- **扫描/少文字 PDF**：文字层少于约 800 字时，用 `vendor/pypdf` 取每页内嵌的图片（最多 4 页图片），再按原尺寸/压缩规则转 `image_url` 发给模型；不再只说“读不出文字”。
+- **Office 内嵌图片**：`.docx` / `.xlsx` / `.pptx` 里 `word/media/`、`xl/media/`、`ppt/media/` 的图片会抽出来（最多 4 张）一起作为多模态输入，并注明图片名与数量；原来的文本提取仍保留。
+- 图片压缩前做 `ImageOps.exif_transpose` 修正手机照片方向；保留原压缩阈值（长边最多 1568、>1.5MB 压 JPEG）。
+- 新增第 6 个技能 `multimodal-reading`，提示模型看真正的图片而不是只读文字摘要；核对图例/单位/行标签、页面/内嵌图片来源和失败说明。
+- 新增 `tests/multimodal_test.py` **16/16 通过**：真实生成 PNG、PIL 生成的扫描式 PDF、含 `word/media` 的 OOXML、多图 content parts 等都做了离线验证。
+
 ## 6. 自测结果（本次实际跑出来的）
 
 - `python tests\run_tests.py --offline`：**15/15 通过**（写文件、多工具、多模态、错误处理、DSML 收尾回归等）。
@@ -260,6 +272,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 - `tests/crypto_test.py`：**38/38 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
 - `tests/skills_test.py`：**34/34 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
 - `tests/tavily_test.py`：**8/8 通过**（offline mock，未用真实 Tavily key）：key 读取、请求形状、Tavily 摘要、key 不泄漏、401 错误清理、search_depth 设置。
+- `tests/multimodal_test.py`：**16/16 通过**：真实 PNG / Pillow 扫描式 PDF 的页面图 / 带 `word/media` 的 OOXML 内嵌图 / 多个 `image_url` part 与 notes 的组装。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
 详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。
@@ -325,10 +338,10 @@ Debug 第一轮的两题分别是澳大利亚税务局 GST 年报比较（标准
 ## 7. 已知不足（不藏着）
 
 - 这不是官方 DSH，也没有它的插件系统、浏览器、文件编辑等能力；只实现了这个作业需要的“模型 + 工具循环 + 轨迹 + 产物”。
-- `web_search` 是抓公开搜索页，没有付费搜索 API：百度请求太频繁会弹验证码，这时会换 360（夸克的 curl 兜底已撤掉，因为 Windows 的 curl 是 Schannel 版、不认临时 CA，会触发 Runner 中止）。极端情况下全部失效，工具会如实返回“搜索失败”，让模型换个问法，不会伪造结果。
+- `web_search` 优先用可选的 Tavily（设置 `TAVILY_API_KEY` 后）；没 key 或失败时抓公开搜索页：百度请求太频繁会弹验证码，这时会换 360（夸克的 curl 兜底已撤掉，因为 Windows 的 curl 是 Schannel 版、不认临时 CA，会触发 Runner 中止）。极端情况下全部失效，工具会如实返回“搜索失败”，让模型换个问法，不会伪造结果。
 - 不执行网页 JS。需要登录、点“展开”或用前端渲染的页面，`web_fetch` 只能拿到静态 HTML 的部分。
 - 工具是顺序执行的（没做 DSH 那样的并行工具调用优化）。
-- `vendor/` 里带了 `pypdf`，能读文字版 PDF；扫描版 PDF（图片）和特别复杂的表格还是不行。
+- `vendor/` 里带了 `pypdf`，能读文字版 PDF；扫描 PDF 会尝试提取页面图片给视觉模型（最多 4 张），但特别复杂的图表、OCR 乱码或需要单元格公式的表格仍有限。图片型 Office 的内嵌媒体最多取 4 张。
 - 若平台网关不支持 `tools`，会自动退回无工具模式尽量答题，但这时就不会有 search/fetch 轨迹了（正常平台是支持的）。
 - 成绩并不高，但都正常交了：WebSearch v1 最好 2/5（40%）、v2 5/15（33.33%）、Debug 平均 50%（最近一轮 2/2）。模型搜不到关键数字/原文时会绕很多轮或猜；收尾指令保证的是交正常答案，不保证正确。
 - 密码学工具能解常见编码/古典密码/简单 XOR/RC4（有 key）；**没有 key 的现代高熵密文解不了**。Crypto Bench 的 4 次随机题都是高熵密文、题干没有给算法/密钥，目前账号 0.00%（当时榜单所有参赛者也都是 0.00%）。这部分能力有待继续补。

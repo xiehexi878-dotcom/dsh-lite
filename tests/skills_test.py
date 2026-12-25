@@ -27,7 +27,8 @@ def check(name, cond, detail=""):
 
 
 skills = dsh_skills.load_all(force=True)
-check("four skills exist", {"web-research", "cryptanalysis", "hill-cipher", "debug-data-qa"} <= set(skills), str(list(skills)))
+check("required skills exist", {"web-research", "cryptanalysis", "hill-cipher",
+                               "debug-data-qa", "python-computation", "multimodal-reading"} <= set(skills), str(list(skills)))
 check("descriptions nonempty", all(s["description"].strip() for s in skills.values()))
 check("content nonempty", all(len(s["content"]) > 100 for s in skills.values()))
 
