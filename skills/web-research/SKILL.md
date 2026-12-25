@@ -1,0 +1,21 @@
+---
+name: web-research
+description: 查证外部事实、新闻、人物、机构、政策、价格、时间或统计，需要搜索网页并阅读原文的题。题面是“谁/多少/什么时候/哪一个/哪个年份”等事实问题时先加载本技能。
+---
+
+# Web research
+
+Use this when the answer depends on facts outside the prompt. For a self-contained code, logic or classical-cipher task with no external factual part, do not search the web.
+
+## Workflow
+
+1. Restate exactly what is asked: which entity, what date or number, what unit, and what output format.
+2. Search with concrete keywords. Prefer official sites, primary documents, government/school pages or the original announcement. `site:` is not supported; put the organisation name in the query instead.
+3. Snippets are leads, not evidence. Open the most promising results with `web_fetch`; prefer the original page. If a page is 403, a captcha, a timeout or empty JS shell, treat that source as unavailable and try another result or wording.
+4. If the first query is noisy, change the wording, add the year/document title/institution name, or translate key terms. Do not keep repeating the same query.
+5. For numbers, dates, ranges and counts, list the candidate figures and check units, period definitions and arithmetic. Use `calculate` or `count_list` for exact work.
+6. Answer only what was asked, in the requested language and format. If the evidence is insufficient, say so plainly; do not invent a number or a source.
+
+## References
+
+- `references/search-patterns.md` — query rewriting, source preference and common pitfalls.

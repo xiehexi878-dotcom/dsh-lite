@@ -1,0 +1,63 @@
+# -*- coding: utf-8 -*-
+"""Tests for the progressive-disclosure skill catalogue and read_file."""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+import dsh_skills  # noqa: E402
+import dsh_tools  # noqa: E402
+import dsh_lite  # noqa: E402
+
+passed = 0
+failed = 0
+
+
+def check(name, cond, detail=""):
+    global passed, failed
+    if cond:
+        passed += 1
+        print("[PASS]", name)
+    else:
+        failed += 1
+        print("[FAIL]", name, detail[:500])
+
+
+skills = dsh_skills.load_all(force=True)
+check("four skills exist", {"web-research", "cryptanalysis", "hill-cipher", "debug-data-qa"} <= set(skills), str(list(skills)))
+check("descriptions nonempty", all(s["description"].strip() for s in skills.values()))
+check("content nonempty", all(len(s["content"]) > 100 for s in skills.values()))
+
+cat = dsh_skills.render_catalog()
+check("catalog has all names", all("- `%s`:" % n in cat for n in skills))
+check("catalog is summary only", "## Working method" not in cat and "## Workflow" not in cat and len(cat) < 5000, str(len(cat)))
+
+rendered = dsh_skills.render_skill("hill-cipher")
+check("skill wrapper", '<skill_content name="hill-cipher">' in rendered and "<skill_instructions>" in rendered)
+check("resource base disclosed", "Base directory for this skill:" in rendered and os.path.join(dsh_skills.PROJECT_ROOT, "skills", "hill-cipher") in rendered)
+check("skill body is in loaded result", "Never call this a solved decryption unless" in rendered)
+check("unknown skill returns error", "找不到技能" in dsh_skills.render_skill("no-such-skill"))
+
+# Every referenced relative path must exist, so progressive loading is reliable.
+missing = []
+for s in skills.values():
+    for rel in re.findall(r"`(references/[A-Za-z0-9._/-]+)`", s["content"]):
+        if not os.path.isfile(os.path.join(s["base_dir"], rel)):
+            missing.append((s["name"], rel))
+check("all stated references exist", not missing, str(missing))
+
+ref = os.path.join(skills["hill-cipher"]["base_dir"], "references", "hill-notes.md")
+body = dsh_skills.read_text_file(ref)
+check("read_file returns a reference", "Known-plaintext attack" in body and "singular" in body)
+check("read_file rejects outside file", "只能读" in dsh_skills.read_text_file(os.path.join(ROOT, "..", "..", "Windows", "win.ini")))
+check("read_file handles missing file", "文件不存在" in dsh_skills.read_text_file(os.path.join(ROOT, "skills", "nope.md")))
+check("run_tool skill", "<skill_content name=\"cryptanalysis\">" in dsh_tools.run_tool("skill", {"name": "cryptanalysis"}))
+check("run_tool read_file", "Known-plaintext attack" in dsh_tools.run_tool("read_file", {"path": ref}))
+prompt = dsh_lite.build_system_prompt()
+check("system prompt is generic+catalog", "You are an AI agent powered by DeepSeek Harness." in prompt and "<available_skills>" in prompt and "## Workflow" not in prompt)
+check("no template placeholder left", "__SKILLS__" not in prompt and "__DATE__" not in prompt)
+
+print("---- 通过 %d，失败 %d ----" % (passed, failed))
+sys.exit(1 if failed else 0)

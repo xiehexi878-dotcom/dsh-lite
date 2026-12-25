@@ -48,7 +48,9 @@ dsh-lite/
 ├─ launcher.cs             上面那个壳的源码，只负责原样转交 argv
 ├─ build_launcher.cmd      重新编译 dsh.exe 用
 ├─ dsh_lite.py             主程序：参数、模型循环、轨迹、输出文件
-├─ dsh_tools.py            6 个工具：web_search / web_fetch / calculate / count_list / crypto / write_file
+├─ dsh_tools.py            8 个工具：web_search / web_fetch / calculate / count_list / write_file / crypto / skill / read_file
+├─ dsh_skills.py           技能目录、按需加载 skill、read_file 的安全读取
+├─ skills/                 SKILL.md 技能正文 + references/ 参考资料（渐进式披露）
 ├─ dsh_crypto.py           密码学小工具：编码、古典换位/代换、XOR、RC4、自动候选排序
 ├─ dsh_html.py             纯标准库 HTML 树 + 正文/链接抽取
 ├─ dsh_http.py             带代理/临时 CA 的 HTTP 小封装（含总超时）
@@ -57,6 +59,7 @@ dsh-lite/
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
 │  ├─ crypto_test.py       密码学自测 37 项（各经典/编码算法 + 自动层叠）
+│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 17 项
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
 │  └─ 最近一次验收输出.txt 本次实际跑出来的输出
@@ -160,6 +163,35 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 
 注意每一组 tool 调用后面都紧跟一次模型请求（带着它的 `result`）；不是只在本地 trace 里补个假结果。模型一次返回多个 `tool_calls` 时，会逐个执行、逐个回 `{role:"tool", tool_call_id:...}`，数量对不上会报错。
 
+### 通用系统提示 + 技能目录（12/25 新增）
+
+按老师“系统提示要有通用性、用像 DSH 官方的系统提示、按技能做、渐进式披露”的要求，把原来写死一大串做题规则的
+`SYSTEM_PROMPT` 换成两层：
+
+1. **通用系统提示**：只保留 DSH 风格的身份行 `You are an AI agent powered by DeepSeek Harness.`、通用工具使用原则、
+   “技能要先调 `skill` 加载再照着做”，以及“技能正文里的 `references/` 只在需要时读”。
+2. **技能目录（catalog）**：系统提示末尾只列每个 skill 的 `name + description`，不展开全文。模型看到题目后自己判断：
+   需要哪项就调 `skill(name)`，技能正文再告诉它可选的 `references/...`，需要细节才调 `read_file(path)`。
+
+现在的技能（`skills/<name>/SKILL.md`）：
+
+| 技能 | 什么时候加载 | 第一层正文后再看什么 |
+|---|---|---|
+| `web-research` | 外部事实、新闻、机构、价格、时间、统计查证 | `references/search-patterns.md`（查询阶梯、来源判断） |
+| `cryptanalysis` | 编码、古典密码、密文还原明文 | `references/classical-ciphers.md`（按密文长相选算法/参数） |
+| `hill-cipher` | 题面明确写 Hill 密码、Hill 密钥恢复 | `references/hill-notes.md`（模256矩阵、已知明文、假解坑） |
+| `debug-data-qa` | 年报/报表/台账找错、比较、精确统计（Debug Bench 型） | `references/checklist.md`（列、单位、边界条件） |
+
+工具上新增：`skill(name)` 返回完整 `<skill_content name="...">…`（带 resource base 路径）；`read_file(path)` 只能读
+当前工作目录或项目目录内的文本，默认最多 30000 字。系统提示/技能目录都不直接写答案，也不会把技能全文一开始就塞进 context。
+`tests/skills_test.py` 用 17 项检查了目录只含摘要、四份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径。
+
+**12/25 晚实跑**：用新版通用提示+技能目录跑了 `/run_jvyclzsi3huhki643xejb3fhoz`（续跑，题号 `c-7DC955`，Hill）。
+从平台调试日志能看到模型先调用 `skill("hill-cipher")`、再 `read_file(.../references/hill-notes.md)`，之后才按笔记里的提示做
+`crypto(method="analyse/hill")`。执行成功，但答案 7 件 vs 标准 **28件**，仍是 **0/1**。新一轮 `run_7k2vbkxd45226crq7rwxr6icie`
+（`crypto-FAE989`）仍然抽到 Hill，新版同样正常加载技能；这次模型没有猜数字，而是说明“没有密钥/可匹配已知明文，无法可靠还原”，
+标准答案是 **52件**，仍为 **0/1**。详情见 `平台跑分记录.md` 第六节。
+
 ## 6. 自测结果（本次实际跑出来的）
 
 - `python tests\run_tests.py --offline`：**15/15 通过**（写文件、多工具、多模态、错误处理、DSML 收尾回归等）。
@@ -168,6 +200,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
 - `tests/crypto_test.py`：**37/37 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
+- `tests/skills_test.py`：**17/17 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
 详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。

@@ -1,31 +1,31 @@
 dsh-lite 最近一次验收输出（真实运行输出，未改结果）
-整理时间（本机）：2026-12-25 09:41:35
+整理时间（本机）：2026-12-25 09:58:21
 Python：3.13.13 / Windows 11
 
 说明：
-- 12/25 新增 Hill 密码支持：hill 给矩阵直接解密，或给已知明文短语做 crib 反推矩阵。
-- 离线 15 项协议测试：15/15 通过；密码学自测：37/37 通过；代理 + 临时 CA 预检见下。
-- Crypto Bench 12/25 两轮都是 Hill（c-766365、c-7DC955），实际没有解出；0.00%，详见 平台跑分记录.md。
+- 系统提示已改为 DeepSeek Harness 风格通用身份+原则+技能目录；使用 skill(name) 按需加载完整 SKILL.md，再用 read_file 按需读 references/（渐进式披露）。
+- 离线 15 项协议测试：15/15 通过；密码学测试 37/37；技能/系统提示测试 17/17；代理 + 临时 CA 预检见下。
+- Crypto Bench 12/25 的 Hill 题仍解不出：最新一轮 c-FAE989 0/1（标准 52 件），Crypto Bench 账号仍 0.00%。
 
 ================ [离线协议测试] python tests/run_tests.py --offline ================
 dsh-lite 本地验收  root=D:\runner\dsh-lite
-mock gateway: http://127.0.0.1:53109/v1
-[PASS] simple_write_file             3.80s  5 条记录，输出 answer.txt，reasoning_content 已回传
-[PASS] multi_tool_and_calculate      3.81s  一次返回两个 tool_calls，两个结果都回给了模型
-[PASS] web_fetch_local_pipeline      5.04s  web_fetch 抽取了标题/正文，剔除了导航，轨迹里带了页面原文
-[PASS] multimodal_attachment         5.07s  image_url(data URL) 已发送；CSV 文本进入上下文；轨迹 replaced 为 [附件 N]
-[PASS] tool_argument_error_and_404   5.04s  坏 JSON 参数和 404 都变成可读的 tool 结果，再回给模型
+mock gateway: http://127.0.0.1:64877/v1
+[PASS] simple_write_file             3.93s  5 条记录，输出 answer.txt，reasoning_content 已回传
+[PASS] multi_tool_and_calculate      3.89s  一次返回两个 tool_calls，两个结果都回给了模型
+[PASS] web_fetch_local_pipeline      5.10s  web_fetch 抽取了标题/正文，剔除了导航，轨迹里带了页面原文
+[PASS] multimodal_attachment         5.19s  image_url(data URL) 已发送；CSV 文本进入上下文；轨迹 replaced 为 [附件 N]
+[PASS] tool_argument_error_and_404   5.08s  坏 JSON 参数和 404 都变成可读的 tool 结果，再回给模型
 [PASS] unsupported_tools_fallback    3.88s  网关报 tools 不支持时自动退回无工具模式，仍吐出合规结果
-[PASS] gateway_500_fails_cleanly     8.71s  500 -> 重试 3 次 -> stderr 写原因，退出码 1，无结果标记
-[PASS] empty_then_final              3.85s  空正文没有写进轨迹，提醒一次后拿到答案
-[PASS] force_final_drops_tools_with_instruction  3.81s  收尾轮不再带 tools，并追加中文“停止搜索直接作答”指令，模型返回正常正文
-[PASS] dsml_normal_phase_executes    4.98s  正常阶段把单/双竖线 DSML 文本解析回 tool_call 并真的执行
-[PASS] forced_final_ignores_dsml     3.81s  收尾阶段忽略 DSML、不执行、不提交；再催一次后拿到正常“42”
-[PASS] forced_final_cancels_standard_tool_calls  3.77s  收尾阶段标准 tool_calls 也被闭合为“已取消”，无悬空调用、不产生副作用
-[PASS] prompt_exact_and_unicode      2.59s  dsh.exe 传递引号/反斜杠/换行/emoji/尾随空格，prompt 原样保留
+[PASS] gateway_500_fails_cleanly     8.48s  500 -> 重试 3 次 -> stderr 写原因，退出码 1，无结果标记
+[PASS] empty_then_final              3.96s  空正文没有写进轨迹，提醒一次后拿到答案
+[PASS] force_final_drops_tools_with_instruction  3.90s  收尾轮不再带 tools，并追加中文“停止搜索直接作答”指令，模型返回正常正文
+[PASS] dsml_normal_phase_executes    5.01s  正常阶段把单/双竖线 DSML 文本解析回 tool_call 并真的执行
+[PASS] forced_final_ignores_dsml     3.84s  收尾阶段忽略 DSML、不执行、不提交；再催一次后拿到正常“42”
+[PASS] forced_final_cancels_standard_tool_calls  3.89s  收尾阶段标准 tool_calls 也被闭合为“已取消”，无悬空调用、不产生副作用
+[PASS] prompt_exact_and_unicode      2.75s  dsh.exe 传递引号/反斜杠/换行/emoji/尾随空格，prompt 原样保留
 [SKIP] real_web_search_flow         (需要外网，--offline 跳过)
 [PASS] usage_error                   0.19s  缺参数 -> 退出码 2 + 用法说明，且不打印 key
-[PASS] direct_python_entry           2.54s  python dsh_lite.py ... 的备用入口也能通过校验
+[PASS] direct_python_entry           2.56s  python dsh_lite.py ... 的备用入口也能通过校验
 ---- 通过 15，失败 0，跳过 1 ----
 
 
@@ -70,6 +70,27 @@ mock gateway: http://127.0.0.1:53109/v1
 ---- 通过 37，失败 0 ----
 
 
+================ [技能/通用提示] python tests/skills_test.py ================
+[PASS] four skills exist
+[PASS] descriptions nonempty
+[PASS] content nonempty
+[PASS] catalog has all names
+[PASS] catalog is summary only
+[PASS] skill wrapper
+[PASS] resource base disclosed
+[PASS] skill body is in loaded result
+[PASS] unknown skill returns error
+[PASS] all stated references exist
+[PASS] read_file returns a reference
+[PASS] read_file rejects outside file
+[PASS] read_file handles missing file
+[PASS] run_tool skill
+[PASS] run_tool read_file
+[PASS] system prompt is generic+catalog
+[PASS] no template placeholder left
+---- 通过 17，失败 0 ----
+
+
 ================ [代理 + 临时 CA] python tests/proxy_ca_test.py ================
-[PASS] CONNECT 走了 2 次，代理认证通过；临时 CA 生效；模型调用 1 次；用时 2.7s
+[PASS] CONNECT 走了 2 次，代理认证通过；临时 CA 生效；模型调用 1 次；用时 2.6s
 

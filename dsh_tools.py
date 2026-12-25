@@ -17,6 +17,7 @@ import urllib.parse
 import dsh_http
 import dsh_html
 import dsh_crypto
+import dsh_skills
 
 # pypdf 是纯 Python 的，放在项目的 vendor/ 里，这样解压 zip 就能读 PDF 年报，
 # 不用另外 pip install。没有 vendor 也照常运行（只是 PDF 读不了）。
@@ -660,12 +661,16 @@ def run_tool(name, args, timeout=None, write_handler=None):
             return dsh_crypto.crypto_tool_result(
                 str(a.get("text", "")), a.get("method", "auto"),
                 str(a.get("key", "") or ""), a.get("shift"))
+        if name == "skill":
+            return dsh_skills.render_skill(str(a.get("name", "")))
+        if name == "read_file":
+            return dsh_skills.read_text_file(str(a.get("path", "")))
         if name == "write_file":
             if write_handler is None:
                 return "write_file 失败：当前上下文不能写文件。"
             return write_handler(a.get("path", ""), a.get("content", ""),
                                  a.get("description", ""))
-        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、crypto、write_file。" % name
+        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、write_file、crypto、skill、read_file。" % name
     except Exception as e:
         return "工具 %s 运行出错：%s: %s" % (name, type(e).__name__, str(e)[:250])
 
@@ -765,6 +770,37 @@ TOOLS = [
                     "shift": {"type": "integer", "description": "可选：凯撒密码的位移（返回解密结果时往回移）"}
                 },
                 "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "skill",
+            "description": "Load the full instructions for a skill from this session's skill catalogue. "
+                           "Call this before acting when the task names or clearly matches a skill. "
+                           "Pass its exact kebab-case name.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Exact skill name from the available_skills list"}
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a text file from the current workspace or the dsh-lite project directory. "
+                           "Use it for a skill's references/... file after loading that skill.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute path, or a path relative to the current directory"}
+                },
+                "required": ["path"],
             },
         },
     },
