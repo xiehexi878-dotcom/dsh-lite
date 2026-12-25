@@ -59,7 +59,7 @@ dsh-lite/
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
 │  ├─ crypto_test.py       密码学自测 38 项（各经典/编码算法 + 自动层叠）
-│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 29 项
+│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 34 项
 │  ├─ tavily_test.py       Tavily 接入离线测试 8 项
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
@@ -188,7 +188,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 当前工作目录或项目目录内的文本，默认最多 30000 字。系统提示/技能目录都不直接写答案，也不会把技能全文一开始就塞进 context。
 再新增 `run_python(code, timeout?)`：在当前目录跑一小段真实 Python（默认 8 秒，最多 60 秒），可 import 项目里的 `dsh_crypto`；
 用来做自定义密码循环、候选验证、日期/单位/表格计算。结果截断到 5000 字，stderr 和 exit code 都回给模型。
-`tests/skills_test.py` 用 29 项检查了目录只含摘要、五份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
+`tests/skills_test.py` 用 34 项检查了目录只含摘要、五份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
 
 **12/25 晚实跑**：用新版通用提示+技能目录跑了 `/run_jvyclzsi3huhki643xejb3fhoz`（续跑，题号 `c-7DC955`，Hill）。
 从平台调试日志能看到模型先调用 `skill("hill-cipher")`、再 `read_file(.../references/hill-notes.md)`，之后才按笔记里的提示做
@@ -230,6 +230,26 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 上限提升到 60 秒（`dsh_lite` 的工具阶段预算默认 60s，可用 `DSH_TOOL_BUDGET` 调整，并保留最后 20s），
 脚本加 `-u` 让超时前的输出也返回；Hill 短语模式可用 `shift=4` 指定块大小，技能也减少了同义短语乱试。
 
+### Token 用量复盘与旧工具历史压缩（12/25）
+
+12/25 四次已受理 Crypto 的 Token：`c-766365` 137,411；`c-7DC955` 续跑 179,848；
+`c-FAE989` 113,825；`c-39FFA9` 211,531。**不是每一轮单调增加**（c-FAE989 反而更低），
+但最新一轮创了新高，是第一条的约 1.54 倍。`c-39FFA9` 有 12 次模型调用；按 trace 的字符量估算，
+12 次请求累计输入上下文约 26.6 万字符，其中约 54% 来自每次重复携带的 `run_python` 代码/结果。
+更早的 WebSearch 错题（华南理工计数）8 次调用累计约30.8万字符，约78%来自 `web_fetch` 网页正文重复进入上下文。
+所以主因不是 system prompt，而是**多轮工具调用把旧的长结果重复发给模型**。
+
+按 DSH 官方 `compaction-tool-result-pruner` 的思路加了 `compact_tool_history`：
+
+- 只在上下文超过 `DSH_COMPACT_CHARS`（默认 16,000 字符）时触发；
+- 最近 2 组工具调用保持完整，更早的旧工具：
+  - 参数中的长字符串压到约 600 字符（`run_python` 大段代码只留开头+省略标记）；
+  - 长结果保留头尾共约 2,000 字符，并在结果里注明“需要可重试工具”；
+  - `skill` / `read_file` 的技能说明不压，避免丢失解题方法；消息顺序、tool_call ID、role 配对保持不变；
+- **原始 trace 不改**，仍保存完整参数和结果，便于复盘；只压模型下一轮收到的 in-memory 上下文。
+- 用真实 trace 的字符量做离线回放：`c-39FFA9` 的累计输入字符约降 **23%**，旧 WebSearch 错题约降 **23%**。
+  这是字符级估算，不是平台 Token 实测；下一次官方跑分才能看实际值与正确率的影响。
+
 ## 6. 自测结果（本次实际跑出来的）
 
 - `python tests\run_tests.py --offline`：**15/15 通过**（写文件、多工具、多模态、错误处理、DSML 收尾回归等）。
@@ -238,7 +258,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
 - `tests/crypto_test.py`：**38/38 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
-- `tests/skills_test.py`：**29/29 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
+- `tests/skills_test.py`：**34/34 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
 - `tests/tavily_test.py`：**8/8 通过**（offline mock，未用真实 Tavily key）：key 读取、请求形状、Tavily 摘要、key 不泄漏、401 错误清理、search_depth 设置。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 

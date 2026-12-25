@@ -1,34 +1,35 @@
 dsh-lite 最近一次验收输出（真实运行输出，未改结果）
-整理时间（本机）：2026-12-25 11:08:47
+整理时间（本机）：2026-12-25 11:14:52
 Python：3.13.13 / Windows 11
 
 说明：
 - 系统提示为 DeepSeek Harness 风格通用身份+原则+技能目录；skill(name) 按需加载完整 SKILL.md，read_file 再按需读 references/（渐进式披露）。
 - 工具 10 个：web_search/web_fetch/calculate/count_list/write_file/crypto/skill/read_file/run_python/run_code。
-- 12/25 轨迹复盘后：run_python/run_code 的最长 timeout 从 20s 提到 60s，run_python 改用 -u（超时也能带回部分输出）；Hill 短语模式支持 shift=指定 n。
-- run_python 会兑现模型请求的 timeout（例如 timeout=40 不再被钳成20）；工具阶段预算默认60s，可用 DSH_TOOL_BUDGET 调，保留最后20s。
-- 离线 15/15；密码学 38/38；技能与多语言 29/29；Tavily 离线 mock 8/8；代理 CA 预检见下。
+- 12/25 轨迹复盘后：run_python/run_code 最长 timeout 20s→60s，run_python 改用 -u；Hill 短语模式支持 shift=指定 n。
+- Token 优化：新增 compact_tool_history，旧工具代码/网页结果压缩，保留最近2组和技能全文，完整 trace 不变；阈值默认16000字符（DSH_COMPACT_CHARS）。
+- 用真实 trace 回放估算：c-39FFA9 与旧 WebSearch 错题的累计输入字符均约降23%。
+- 离线 15/15；密码学 38/38；技能与多语言/压缩 34/34；Tavily 离线 mock 8/8；代理 CA 预检见下。
 - 最新官方单轮：run_5he5bgkosow42ior4py44cnss6 / crypto-39FFA9，0/1（标准23万元，答18.6万元，未重试）。
 
 ================ [离线协议测试] python tests/run_tests.py --offline ================
 dsh-lite 本地验收  root=D:\runner\dsh-lite
-mock gateway: http://127.0.0.1:59101/v1
-[PASS] simple_write_file             3.90s  5 条记录，输出 answer.txt，reasoning_content 已回传
-[PASS] multi_tool_and_calculate      3.88s  一次返回两个 tool_calls，两个结果都回给了模型
-[PASS] web_fetch_local_pipeline      5.06s  web_fetch 抽取了标题/正文，剔除了导航，轨迹里带了页面原文
-[PASS] multimodal_attachment         5.08s  image_url(data URL) 已发送；CSV 文本进入上下文；轨迹 replaced 为 [附件 N]
-[PASS] tool_argument_error_and_404   5.07s  坏 JSON 参数和 404 都变成可读的 tool 结果，再回给模型
-[PASS] unsupported_tools_fallback    3.79s  网关报 tools 不支持时自动退回无工具模式，仍吐出合规结果
-[PASS] gateway_500_fails_cleanly     8.52s  500 -> 重试 3 次 -> stderr 写原因，退出码 1，无结果标记
-[PASS] empty_then_final              3.87s  空正文没有写进轨迹，提醒一次后拿到答案
-[PASS] force_final_drops_tools_with_instruction  3.87s  收尾轮不再带 tools，并追加中文“停止搜索直接作答”指令，模型返回正常正文
-[PASS] dsml_normal_phase_executes    5.02s  正常阶段把单/双竖线 DSML 文本解析回 tool_call 并真的执行
+mock gateway: http://127.0.0.1:52641/v1
+[PASS] simple_write_file             3.86s  5 条记录，输出 answer.txt，reasoning_content 已回传
+[PASS] multi_tool_and_calculate      3.94s  一次返回两个 tool_calls，两个结果都回给了模型
+[PASS] web_fetch_local_pipeline      5.09s  web_fetch 抽取了标题/正文，剔除了导航，轨迹里带了页面原文
+[PASS] multimodal_attachment         5.10s  image_url(data URL) 已发送；CSV 文本进入上下文；轨迹 replaced 为 [附件 N]
+[PASS] tool_argument_error_and_404   5.01s  坏 JSON 参数和 404 都变成可读的 tool 结果，再回给模型
+[PASS] unsupported_tools_fallback    3.89s  网关报 tools 不支持时自动退回无工具模式，仍吐出合规结果
+[PASS] gateway_500_fails_cleanly     8.45s  500 -> 重试 3 次 -> stderr 写原因，退出码 1，无结果标记
+[PASS] empty_then_final              3.79s  空正文没有写进轨迹，提醒一次后拿到答案
+[PASS] force_final_drops_tools_with_instruction  3.84s  收尾轮不再带 tools，并追加中文“停止搜索直接作答”指令，模型返回正常正文
+[PASS] dsml_normal_phase_executes    5.06s  正常阶段把单/双竖线 DSML 文本解析回 tool_call 并真的执行
 [PASS] forced_final_ignores_dsml     3.85s  收尾阶段忽略 DSML、不执行、不提交；再催一次后拿到正常“42”
-[PASS] forced_final_cancels_standard_tool_calls  3.80s  收尾阶段标准 tool_calls 也被闭合为“已取消”，无悬空调用、不产生副作用
-[PASS] prompt_exact_and_unicode      2.65s  dsh.exe 传递引号/反斜杠/换行/emoji/尾随空格，prompt 原样保留
+[PASS] forced_final_cancels_standard_tool_calls  3.79s  收尾阶段标准 tool_calls 也被闭合为“已取消”，无悬空调用、不产生副作用
+[PASS] prompt_exact_and_unicode      2.63s  dsh.exe 传递引号/反斜杠/换行/emoji/尾随空格，prompt 原样保留
 [SKIP] real_web_search_flow         (需要外网，--offline 跳过)
-[PASS] usage_error                   0.20s  缺参数 -> 退出码 2 + 用法说明，且不打印 key
-[PASS] direct_python_entry           2.57s  python dsh_lite.py ... 的备用入口也能通过校验
+[PASS] usage_error                   0.19s  缺参数 -> 退出码 2 + 用法说明，且不打印 key
+[PASS] direct_python_entry           2.62s  python dsh_lite.py ... 的备用入口也能通过校验
 ---- 通过 15，失败 0，跳过 1 ----
 
 
@@ -74,7 +75,7 @@ mock gateway: http://127.0.0.1:59101/v1
 ---- 通过 38，失败 0 ----
 
 
-================ [技能/通用提示/run_python/run_code] python tests/skills_test.py ================
+================ [技能/通用提示/run_python/run_code/压缩] python tests/skills_test.py ================
 [PASS] four skills exist
 [PASS] descriptions nonempty
 [PASS] content nonempty
@@ -104,7 +105,12 @@ mock gateway: http://127.0.0.1:59101/v1
 [PASS] run_code javascript
 [PASS] run_code csharp
 [PASS] run_code unknown language
----- 通过 29，失败 0 ----
+[PASS] history compaction saves chars
+[PASS] old tool args are shortened
+[PASS] old tool results are shortened
+[PASS] latest tool groups stay intact
+[PASS] compaction keeps role sequence valid
+---- 通过 34，失败 0 ----
 
 
 ================ [Tavily 离线测试] python tests/tavily_test.py ================

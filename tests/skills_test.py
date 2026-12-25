@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+import json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -75,6 +76,22 @@ if "javascript" in langs:
 if "csharp" in langs:
     check("run_code csharp", "42" in dsh_tools.run_tool("run_code", {"code": "class Program { static void Main() { System.Console.WriteLine(6*7); } }", "language": "csharp"}))
 check("run_code unknown language", "本机没有" in dsh_tools.run_tool("run_code", {"code": "print(1)", "language": "cobol-unknown"}))
+
+compact_msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}]
+for i in range(4):
+    args = json.dumps({"code": ("print('x')\n" + "x" * 5000), "timeout": 40})
+    compact_msgs.append({"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call-%d" % i, "type": "function", "function": {"name": "run_python", "arguments": args}}]})
+    compact_msgs.append({"role": "tool", "tool_call_id": "call-%d" % i, "content": "R" * 5000})
+saved = dsh_lite.compact_tool_history(compact_msgs, threshold=1, keep_recent=2,
+                                      arg_cap=200, result_cap=500)
+check("history compaction saves chars", saved > 10000, saved)
+check("old tool args are shortened", "旧参数已压缩" in compact_msgs[2]["tool_calls"][0]["function"]["arguments"])
+check("old tool results are shortened", "旧工具结果已压缩" in compact_msgs[3]["content"])
+check("latest tool groups stay intact", len(compact_msgs[-1]["content"]) == 5000 and
+      len(compact_msgs[-2]["tool_calls"][0]["function"]["arguments"]) > 5000)
+check("compaction keeps role sequence valid", [m["role"] for m in compact_msgs] ==
+      ["system", "user"] + ["assistant", "tool"] * 4)
 
 print("---- 通过 %d，失败 %d ----" % (passed, failed))
 sys.exit(1 if failed else 0)

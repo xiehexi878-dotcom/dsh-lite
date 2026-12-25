@@ -746,6 +746,72 @@ def _assistant_message_from_calls(calls, content=""):
     }
 
 
+def _history_chars(messages):
+    return sum(len(json.dumps(m, ensure_ascii=False, default=str)) for m in messages)
+
+
+def compact_tool_history(messages, threshold=24000, keep_recent=2,
+                         arg_cap=600, result_cap=2000):
+    """Compact OLD tool-call arguments/results; keep the latest groups intact.
+
+    Official DSH ships a tool-result pruner for the same reason: after a few
+    rounds the same long fetched page or Python program is re-sent to the
+    model on every call. We keep tool-call IDs and role order valid, keep
+    the most recent groups full, and keep skill/read_file instruction text.
+    The durable trace still contains the original arguments/results.
+    """
+    before = _history_chars(messages)
+    if before < threshold:
+        return 0
+    groups = [i for i, m in enumerate(messages)
+              if m.get("role") == "assistant" and m.get("tool_calls")]
+    if len(groups) <= max(1, keep_recent):
+        return 0
+
+    def shrink_arg(raw):
+        if not isinstance(raw, str) or len(raw) <= arg_cap or "旧工具参数已压缩" in raw:
+            return raw
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            return raw[:arg_cap] + "…[旧工具参数已压缩]"
+        if isinstance(obj, dict):
+            changed = False
+            for k, v in list(obj.items()):
+                if isinstance(v, str) and len(v) > arg_cap:
+                    obj[k] = v[:arg_cap] + "…[旧参数已压缩]"
+                    changed = True
+            if changed:
+                return json.dumps(obj, ensure_ascii=False)
+        return raw
+
+    for gi in groups[:-max(1, keep_recent)]:
+        msg = messages[gi]
+        call_names = {}
+        for tc in msg.get("tool_calls") or []:
+            tid = tc.get("id")
+            fn = tc.get("function") or {}
+            if tid:
+                call_names[tid] = str(fn.get("name") or "")
+            if "arguments" in fn:
+                fn["arguments"] = shrink_arg(fn.get("arguments"))
+        j = gi + 1
+        while j < len(messages) and messages[j].get("role") == "tool":
+            t = messages[j]
+            name = call_names.get(t.get("tool_call_id"), "")
+            text = t.get("content")
+            # Skill instructions are short reusable knowledge; keep them.
+            if name not in ("skill", "read_file") and isinstance(text, str) and len(text) > result_cap:
+                hidden = len(text) - result_cap
+                head = result_cap * 3 // 4
+                tail = result_cap - head
+                t["content"] = (text[:head] + "\n…[旧工具结果已压缩：省去 %d 字；需要可重试工具]…\n" % hidden
+                                + (text[-tail:] if tail else ""))
+            j += 1
+    after = _history_chars(messages)
+    return max(0, before - after)
+
+
 def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log):
     tools_supported = True
     round_no = 0
@@ -765,6 +831,7 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
     # explicitly requested run_python(timeout=40) was killed at 20s. That
     # cut off useful solver/timeout output. Keep room for the final answer.
     tool_budget = _float_env("DSH_TOOL_BUDGET", 60.0, 5.0, 180.0)
+    compact_chars = _int_env("DSH_COMPACT_CHARS", 16000, 4000, 500000)
     while True:
         round_no += 1
         if round_no > hard_cap:
@@ -852,6 +919,9 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
                           start_ms=int(start * 1000), end_ms=int(end * 1000))
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
                 log("  <- %s 返回 %d 字（%.1fs）" % (tc.name or "?", len(result), max(0.0, end - start)))
+            saved = compact_tool_history(messages, threshold=compact_chars)
+            if saved:
+                log("旧工具历史已压缩：上下文少约 %d 字符（阈值 %d）" % (saved, compact_chars))
             continue
 
         if calls and tools_supported and force_final:
