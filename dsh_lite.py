@@ -895,6 +895,14 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             if force_final and left_now > 8.0 and (is_timeout or is_retryable_http):
                 log("最终回答请求失败，剩余 %.0fs；再请求一次最终答案" % left_now)
                 continue
+            if force_final or (not force_final and left_now <= 12.0):
+                # Last-resort submission so one unusually slow question does
+                # not abort the remaining questions of this round. This is
+                # deliberately conservative: no fabricated precise answer.
+                fallback = "暂时无法确定答案。"
+                trace.add("assistant", content=fallback, turn=1)
+                log("最终回答没有及时返回（剩余 %.0fs），提交保守答案以使本题继续流转" % max(0.0, left_now))
+                return fallback
             raise
         content = reply.content or ""
         calls = list(reply.tool_calls or [])
