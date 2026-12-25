@@ -15,6 +15,7 @@ Use this when the answer depends on facts outside the prompt. For a self-contain
    Keep the trace complete: the query you ran, the page you actually opened, and the line/field that supports the answer. If the page is the source, name the page/organisation briefly in the answer; if a page failed, say so in the trace rather than citing it as support.
    **Never `web_fetch` a search-engine results URL** (`baidu.com/s?...`, `bing.com/search?...`, `duckduckgo.com/html/?q=...`) as if it were the source. That only returns more links. Copy a real result URL and open that page instead.
 4. If the first query is noisy, change the wording, add the year/document title/institution name, or translate key terms. Do not keep repeating the same query.
+   **Query budget:** after at most 3 genuinely different query rewrites have not revealed a usable result, stop searching: open the best candidate source or give the best-supported answer with the limitation stated. Near-duplicate searches (same entities rearranged) are not new attempts. A search loop is worse than an honest best answer.
 5. For numbers, dates, ranges and counts, list the candidate figures and check units, period definitions and arithmetic. Use `calculate` or `count_list` for exact work.
 6. Answer only what was asked, in the requested language and format. If the evidence is insufficient, say so plainly; do not invent a number or a source.
 

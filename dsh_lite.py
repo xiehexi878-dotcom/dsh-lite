@@ -822,6 +822,7 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
     hard_cap = max_rounds + 4
     final_mode = False
     final_after_timeout = False
+    tool_calls_used = 0
     final_nudge = ("好了，时间差不多了，先不查了。工具已停用，现在开始最终回答："
                    "直接按题目要求写答案，用题目那种语言，像平时回消息一样简短自然，"
                    "别套小标题和模板腔。就算没查全，也给一个最可能的具体答案。"
@@ -836,6 +837,7 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
     # cut off useful solver/timeout output. Keep room for the final answer.
     tool_budget = _float_env("DSH_TOOL_BUDGET", 60.0, 5.0, 180.0)
     compact_chars = _int_env("DSH_COMPACT_CHARS", 8000, 4000, 500000)
+    max_tool_calls = _int_env("DSH_MAX_TOOL_CALLS", 12, 1, 50)
     while True:
         round_no += 1
         if round_no > hard_cap:
@@ -923,6 +925,7 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             messages.append(reply.assistant_message)
             phase_deadline = min(time.time() + tool_budget, deadline - 20.0)
             for i, tc in enumerate(calls):
+                tool_calls_used += 1
                 start = time.time()
                 left = phase_deadline - start
                 if left < 1.2:
@@ -947,6 +950,9 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             saved = compact_tool_history(messages, threshold=compact_chars)
             if saved:
                 log("旧工具历史已压缩：上下文少约 %d 字符（阈值 %d）" % (saved, compact_chars))
+            if tool_calls_used >= max_tool_calls:
+                final_after_timeout = True
+                log("工具调用达到上限（%d），不再调用工具，下一轮直接给最终答案" % max_tool_calls)
             continue
 
         if calls and tools_supported and force_final:
