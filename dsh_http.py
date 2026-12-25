@@ -5,9 +5,9 @@
 1. 跑分平台的 Runner 会通过环境变量注入带认证的代理和临时 CA；
    urllib 默认会读代理，但 Windows 上不一定会读 SSL_CERT_FILE，
    所以这里手动把环境里的 CA 文件都 load 一遍。
-2. urlopen 的 timeout 是“单次 socket 操作”的超时，不是整个请求的总时限。
-   一个慢吞吞的网页可以拖很久。所以每次请求都放进守护线程里，
-   主线程只等固定的秒数，超时就放弃这次抓取。
+2. 按 19:47 老师的原则，Agent 不再用限时器截断外部网络请求。
+   请求放进线程里，主线程只负责每隔几秒写一条心跳，等它自然结束；
+   网络本身报错才返回失败，不会把“还在读图/读网页”的请求半路丢掉。
 """
 
 import gzip
@@ -16,6 +16,7 @@ import os
 import queue
 import re
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -230,9 +231,10 @@ def request(method, url, headers=None, data=None, timeout=20.0,
     """发一次 HTTP 请求，返回 Response。
 
     4xx/5xx 也作为 Response 返回（方便模型调用时看到错误信息）。
-    超时、DNS、TLS 错误统一抛 HttpFailure，并带一句人话。
+    DNS/TLS/连接错误统一抛 HttpFailure，并带一句人话。
+    `timeout` 只决定等待时打印心跳的间隔，不会中断在途请求。
     """
-    hard_timeout = max(0.5, float(timeout))
+    heartbeat = max(2.0, min(30.0, float(timeout) if timeout else 20.0))
     hdrs = {"User-Agent": USER_AGENT,
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.7"}
     if headers:
@@ -258,7 +260,7 @@ def request(method, url, headers=None, data=None, timeout=20.0,
         _where = "%s://%s%s" % (_u.scheme, _u.netloc, _u.path[:140])
     except Exception:
         _where = url[:150]
-    debug_log("HTTP start %s %s timeout=%.1f" % (method, _where, hard_timeout))
+    debug_log("HTTP start %s %s heartbeat=%.1fs（不设硬截断）" % (method, _where, heartbeat))
 
     q = queue.Queue(1)
 
@@ -266,13 +268,11 @@ def request(method, url, headers=None, data=None, timeout=20.0,
         try:
             op = _opener(no_redirect=no_redirect, use_proxy=use_proxy)
             req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
-            # socket 层的超时；整体时限由外面的 join 控制。
-            # 模型是整段 reasoning 生成完才回包，难题可能要 30~60 秒才来第一字节；
-            # 以前这里额外封顶 25 秒，导致 Crypto 长题被自己掐断（并不是平台超时）。
-            # 普通网页请求的 hard_timeout 本来就只有 12~14 秒，不受影响。
-            sock_timeout = max(1.0, hard_timeout)
             try:
-                resp = op.open(req, timeout=sock_timeout)
+                # No socket timeout and no abandoned worker: the runner judges
+                # whether the external request completed; cutting it in flight
+                # loses usage/settlement and makes the trace look truncated.
+                resp = op.open(req, timeout=None)
             except urllib.error.HTTPError as e:
                 # 对 4xx/5xx，urllib 用异常带出 response，读一小段正文就行。
                 try:
@@ -323,11 +323,21 @@ def request(method, url, headers=None, data=None, timeout=20.0,
 
     t = threading.Thread(target=worker, name="dsh-http", daemon=True)
     t.start()
-    try:
-        kind, payload = q.get(timeout=hard_timeout + 0.6)
-    except queue.Empty:
-        debug_log("HTTP TIMEOUT %s %s" % (method, _where))
-        raise HttpFailure("请求超时（%.1fs）：%s" % (hard_timeout, url[:120]))
+    started = time.time()
+    while True:
+        try:
+            kind, payload = q.get(timeout=heartbeat)
+            break
+        except queue.Empty:
+            elapsed = time.time() - started
+            msg = "HTTP WAIT %s %s %.0fs" % (method, _where, elapsed)
+            debug_log(msg)
+            try:
+                if os.environ.get("DSH_QUIET") != "1":
+                    sys.stderr.write("[dsh-lite] %s\n" % msg)
+                    sys.stderr.flush()
+            except Exception:
+                pass
     if kind == "err":
         debug_log("HTTP ERROR %s %s -> %s" % (method, _where, payload[:200]))
         raise HttpFailure(payload)

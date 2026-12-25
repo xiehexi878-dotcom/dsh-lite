@@ -364,16 +364,18 @@ def _pdf_page_images(data, max_images=4):
 
 def prepare_attachments(attachments, deadline, log=None):
     """下载并处理附件。返回 dict(images=[data_url...], notes=[text...],
-    failures=[...], download_map={url: '[附件 N]'})。总耗时不超过 deadline。"""
+    failures=[...], download_map={url: '[附件 N]'}).
+
+    `deadline` is kept for API compatibility only. We do not cut an in-flight
+    image/download at a local timer: losing its HTTP tail corrupts the runner's
+    request-completeness check. dsh_http prints heartbeat logs while waiting.
+    """
     images = []
     notes = []
     failures = []
     dl_map = {}
     if not attachments:
         return {"images": images, "notes": notes, "failures": failures, "dl_map": dl_map}
-    # 附件和模型回答之间要留时间；给附件最多 25 秒、总时间的 1/4。
-    now = time.time()
-    att_deadline = min(deadline - 12.0, now + min(25.0, max(3.0, (deadline - now) * 0.25)))
     cached = {}
     for i, att in enumerate(attachments):
         label = att["label"]
@@ -388,25 +390,21 @@ def prepare_attachments(attachments, deadline, log=None):
         if url in cached:
             data, ct, err = cached[url]
         else:
-            remain = att_deadline - time.time()
-            if remain < 1.0:
-                data, ct, err = None, "", "读取附件的时间不够了"
-            else:
-                per = max(1.0, min(12.0, remain))
-                try:
-                    resp = dsh_http.get(url, headers={"Accept": "*/*"},
-                                        timeout=per, max_bytes=12 * 1024 * 1024)
-                    if resp.status != 200:
-                        data, ct, err = None, "", "HTTP %s" % resp.status
-                    elif not resp.body:
-                        data, ct, err = None, "", "附件内容为空"
-                    elif resp.truncated:
-                        data, ct, err = None, "", "附件超过 12MB，截断了读不完整"
-                    else:
-                        data, ct = resp.body, resp.content_type
-                        err = None
-                except Exception as e:
-                    data, ct, err = None, "", str(e)[:200]
+            try:
+                # 25s 只是心跳间隔；dsh_http 不会到点切断正在进行的下载。
+                resp = dsh_http.get(url, headers={"Accept": "*/*"},
+                                    timeout=25.0, max_bytes=12 * 1024 * 1024)
+                if resp.status != 200:
+                    data, ct, err = None, "", "HTTP %s" % resp.status
+                elif not resp.body:
+                    data, ct, err = None, "", "附件内容为空"
+                elif resp.truncated:
+                    data, ct, err = None, "", "附件超过 12MB，截断了读不完整"
+                else:
+                    data, ct = resp.body, resp.content_type
+                    err = None
+            except Exception as e:
+                data, ct, err = None, "", str(e)[:200]
             cached[url] = (data, ct, err)
         if err:
             failures.append("%s 下载失败：%s" % (label, err))

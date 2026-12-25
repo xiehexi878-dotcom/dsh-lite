@@ -902,24 +902,18 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
         if calls and tools_supported:
             trace.add("assistant", content=content_for_trace, turn=1)
             messages.append(reply.assistant_message)
-            phase_deadline = time.time() + tool_budget
             for i, tc in enumerate(calls):
                 tool_calls_used += 1
                 start = time.time()
-                left = phase_deadline - start
-                if left < 1.2:
-                    result = ("这一轮工具执行预算已经用完，这个工具没有执行。"
-                              "请根据已有信息自行决定是否直接给最终答案。")
-                else:
-                    log("  -> %s(%s)" % (tc.name, _short_args(tc.arguments)))
-                    dsh_http.debug_log("TOOL start %s %s" % (tc.name, _short_args(tc.arguments)[:500]))
-                    result = dsh_tools.run_tool(
-                        tc.name, tc.arguments,
-                        timeout=max(1.0, left - 0.2),
-                        write_handler=outputs.write)
-                    dsh_http.debug_log("TOOL done %s -> %d chars" % (tc.name, len(result or "")))
-                    if tc.parse_error:
-                        result = tc.parse_error + "。\n" + result
+                log("  -> %s(%s)" % (tc.name, _short_args(tc.arguments)))
+                dsh_http.debug_log("TOOL start %s %s" % (tc.name, _short_args(tc.arguments)[:500]))
+                result = dsh_tools.run_tool(
+                    tc.name, tc.arguments,
+                    timeout=tool_budget,
+                    write_handler=outputs.write)
+                dsh_http.debug_log("TOOL done %s -> %d chars" % (tc.name, len(result or "")))
+                if tc.parse_error:
+                    result = tc.parse_error + "。\n" + result
                 end = time.time()
                 trace.add("tool", turn=1, name=tc.name or "(未命名工具)",
                           arguments=tc.arguments, result=result,
