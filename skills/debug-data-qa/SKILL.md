@@ -21,6 +21,7 @@ In a real WebSearch trace, the page was "本科生通知" but the list mixed ori
 - First read the question's exact qualifier (e.g. "学院发布" vs "本科生通知") and the site's own category labels/definition. Check whether "转发" items, "公示" items, or items about other units should count. If the wording is ambiguous, report the rule you used or avoid claiming a false exact count.
 - Count unique article links/titles, not just raw date strings. Use the article's publication date field, not a date in an unrelated footer/nav. A list date and a date encoded in the article URL can differ by a few days (seen in this trace); state which date field you used.
 - Before finalizing, compare against any official site filter/search or a second independent count. If the numbers disagree, re-check the inclusion rule before trusting `count_list`.
+- Final prose: a short direct answer in your own words, with the source page named in one clause when useful. Do not sound like a report template or list every tool step.
 
 ## Reference
 

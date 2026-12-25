@@ -58,6 +58,8 @@ A skill is a reusable set of task-specific instructions. The skills available in
 
 Use the user's language and the exact output format requested. Write the final answer naturally and directly. If something could not be verified, say so rather than inventing it.
 
+When you search: keep the trail complete (query -> open the original page with web_fetch -> answer from what you actually read). A snippet alone is not proof. Write the final answer like a careful person's note, not a template: no stock headings, no process narration, no generic "in summary" ending.
+
 Before you finish, re-read the question and check your answer against every constraint: units, date range, language and required format. When the question asks for only a value, return only that value. Use `run_python` when exact computation helps.
 
 __SKILLS__
@@ -840,7 +842,10 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
         remain = deadline - time.time()
         if remain < 5.0:
             raise AgentError("时间不够了（剩余 %.1f 秒），还没拿到最终答案" % remain)
-        force_final = (round_no >= max_rounds) or (remain < 38.0) or not tools_supported
+        # For the 180s Debug Bench tasks, entering final mode only at 38s
+        # left one more 18s tool-request call that timed out and killed the
+        # whole task. Leave enough room for one real final-answer call.
+        force_final = (round_no >= max_rounds) or (remain < 50.0) or not tools_supported
         if force_final and not final_mode:
             final_mode = True
             # 收尾时既不带 tools，也要用一条明确的中文指令告诉模型停止查证。
@@ -868,6 +873,14 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
                     any(w in (e.body or "").lower() for w in ("tool", "function", "unsupported", "不支持"))):
                 log("网关似乎不支持 tools（%s），改用纯文本模式继续" % str(e)[:120])
                 tools_supported = False
+                continue
+            # The 180s tasks can have a short last tool-enabled call whose
+            # timeout leaves enough time for a final answer. Do not kill the
+            # task just because that optional call timed out: re-enter the
+            # loop, where the remaining-time guard requests a final answer.
+            if (not force_final and remain > 12.0 and
+                    ("超时" in str(e) or "timed out" in str(e).lower() or "timeout" in str(e).lower())):
+                log("工具阶段模型请求超时，剩余 %.0fs；转入最终回答，不再调用工具" % (deadline - time.time()))
                 continue
             raise
         content = reply.content or ""
