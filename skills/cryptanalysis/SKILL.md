@@ -21,6 +21,7 @@ description: 密码、编码、暗号、隐写一类的题。题面给出密文/
 4. A base64/hex decode that yields high-entropy binary is **not solved**. Note the length and first bytes; look for a key/hint or another layer. Do not keep cycling random `auto` candidates.
 5. Verify before answering: the result should be valid readable text (or flag/answer shape), and the question should be answerable from it. Never paste garbage as the answer.
 6. If blocked, give the best concrete candidate or say what is missing (e.g. key). Do not invent a successful decryption.
+7. When no built-in method fits, load `python-computation` and write a short real program: `run_python` for Python or `run_code` for PowerShell/Java/JavaScript/C# etc. Use it to test candidate keys, count structure, or verify an intermediate result instead of guessing mentally.
 
 ## Don't waste rounds searching
 

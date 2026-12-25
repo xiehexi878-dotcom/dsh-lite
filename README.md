@@ -48,7 +48,7 @@ dsh-lite/
 ├─ launcher.cs             上面那个壳的源码，只负责原样转交 argv
 ├─ build_launcher.cmd      重新编译 dsh.exe 用
 ├─ dsh_lite.py             主程序：参数、模型循环、轨迹、输出文件
-├─ dsh_tools.py            9 个工具：web_search / web_fetch / calculate / count_list / write_file / crypto / skill / read_file / run_python
+├─ dsh_tools.py            10 个工具：web_search / web_fetch / calculate / count_list / write_file / crypto / skill / read_file / run_python / run_code
 ├─ dsh_skills.py           技能目录、按需加载 skill、read_file 的安全读取
 ├─ skills/                 SKILL.md 技能正文 + references/ 参考资料（渐进式披露）
 ├─ dsh_crypto.py           密码学小工具：编码、古典换位/代换、XOR、RC4、自动候选排序
@@ -59,7 +59,8 @@ dsh-lite/
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
 │  ├─ crypto_test.py       密码学自测 37 项（各经典/编码算法 + 自动层叠）
-│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 21 项
+│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 28 项
+│  ├─ tavily_test.py       Tavily 接入离线测试 8 项
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
 │  └─ 最近一次验收输出.txt 本次实际跑出来的输出
@@ -187,13 +188,42 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 当前工作目录或项目目录内的文本，默认最多 30000 字。系统提示/技能目录都不直接写答案，也不会把技能全文一开始就塞进 context。
 再新增 `run_python(code, timeout?)`：在当前目录跑一小段真实 Python（默认 8 秒，最多 20 秒），可 import 项目里的 `dsh_crypto`；
 用来做自定义密码循环、候选验证、日期/单位/表格计算。结果截断到 5000 字，stderr 和 exit code 都回给模型。
-`tests/skills_test.py` 用 21 项检查了目录只含摘要、五份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
+`tests/skills_test.py` 用 28 项检查了目录只含摘要、五份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
 
 **12/25 晚实跑**：用新版通用提示+技能目录跑了 `/run_jvyclzsi3huhki643xejb3fhoz`（续跑，题号 `c-7DC955`，Hill）。
 从平台调试日志能看到模型先调用 `skill("hill-cipher")`、再 `read_file(.../references/hill-notes.md)`，之后才按笔记里的提示做
 `crypto(method="analyse/hill")`。执行成功，但答案 7 件 vs 标准 **28件**，仍是 **0/1**。新一轮 `run_7k2vbkxd45226crq7rwxr6icie`
 （`crypto-FAE989`）仍然抽到 Hill，新版同样正常加载技能；这次模型没有猜数字，而是说明“没有密钥/可匹配已知明文，无法可靠还原”，
 标准答案是 **52件**，仍为 **0/1**。详情见 `平台跑分记录.md` 第六节。
+
+### Tavily 搜索 + 多语言 run_code（12/25 再升级）
+
+**Tavily（可选优先搜索）**：`web_search` 现在先尝试 Tavily Search；没有配置 key、请求失败、限额或返回空结果时，
+自动回退原来的百度/360。支持三种放 key 的方法（不会写进结果、轨迹或日志）：
+
+```powershell
+$env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
+# 或在当前目录 / 项目目录的 .env 或 tavily_key.txt 里写：
+# TAVILY_API_KEY=tvly-你的key
+```
+
+调用参数：`POST https://api.tavily.com/search`，`Authorization: Bearer …`（按官方当前文档），`search_depth`
+默认 `advanced`（可用环境变量 `TAVILY_SEARCH_DEPTH=basic` 降低额度消耗），`max_results=8`，`include_answer=true`。
+返回会给模型 Top 结果、链接、摘要和 Tavily 自动摘要；自动摘要只作线索，仍提示用 `web_fetch` 看原文。
+`tests/tavily_test.py` **8/8 离线通过**（mock API：请求形状、key 不泄漏、401 时清理错误、search_depth 环境变量）。
+**本机当前没有发现 Tavily key**（环境变量、User/Machine env、项目/个人目录和 DSH 配置都查过），所以还没有消耗真实 Tavily 请求；
+设置 key 后无需改代码即生效。
+
+**run_code（多语言试算，第 10 个工具）**：`run_code(code, language, timeout?)` 不局限于 Python：
+`python` / `powershell` / `java` / `javascript`（有 Node 用 Node，否则 Windows 的 cscript JScript）/
+`csharp` / 以及本机装了的 `ruby` / `perl` / `php` / `go` / `rust` / `batch` / `vbscript`。
+本机 Python 3.13、PowerShell、Java 25、JScript、.NET csc 都实测过返回 `42`；没有装着运行时的语言会返回
+“本机没有…，当前可用：…”，不会让循环崩掉。默认 8 秒、可选 timeout 1–20 秒，并受本轮剩余预算限制；
+脚本写入当前目录的临时子目录，跑完清理。`skills/python-computation/references/languages.md` 写了各语言入口示例与坑。
+
+另外按 GitHub `deepseek-ai/deepseek-harness` 的“工具语义归工具描述、persona 只留角色/行为、交叉习惯归 prompt”
+原则核对了提示词：通用 prompt 只留原则，具体用法放在工具描述和技能里；官方仓库地址
+<https://github.com/deepseek-ai/deepseek-harness>。
 
 ## 6. 自测结果（本次实际跑出来的）
 
@@ -203,7 +233,8 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
 - `tests/crypto_test.py`：**37/37 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
-- `tests/skills_test.py`：**21/21 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”。
+- `tests/skills_test.py`：**28/28 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
+- `tests/tavily_test.py`：**8/8 通过**（offline mock，未用真实 Tavily key）：key 读取、请求形状、Tavily 摘要、key 不泄漏、401 错误清理、search_depth 设置。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
 详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。

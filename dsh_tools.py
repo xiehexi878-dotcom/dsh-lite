@@ -11,8 +11,10 @@ import math
 import operator
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 
@@ -81,6 +83,184 @@ def run_python(code, timeout=8.0):
                 % (limit, out[:1000], err[:1000]))
     except Exception as e:
         return "run_python 失败：%s: %s" % (type(e).__name__, str(e)[:200])
+
+
+_CODE_ALIASES = {
+    "py": "python", "python3": "python",
+    "ps1": "powershell", "pwsh": "powershell",
+    "js": "javascript", "jscript": "javascript", "node": "javascript",
+    "cs": "csharp", "c#": "csharp",
+    "rb": "ruby", "pl": "perl", "rs": "rust",
+    "cmd": "batch", "vbs": "vbscript",
+}
+
+
+def _csc_exe():
+    p = shutil.which("csc")
+    if p:
+        return p
+    windir = os.environ.get("WINDIR", r"C:\Windows")
+    for rel in (r"Microsoft.NET\Framework64\v4.0.30319\csc.exe",
+                r"Microsoft.NET\Framework\v4.0.30319\csc.exe",
+                r"Microsoft.NET\Framework64\v3.5\csc.exe"):
+        cand = os.path.join(windir, rel)
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def available_code_languages():
+    out = ["python"]
+    if shutil.which("powershell") or shutil.which("pwsh"):
+        out.append("powershell")
+    if shutil.which("java"):
+        out.append("java")
+    if shutil.which("node") or shutil.which("cscript"):
+        out.append("javascript")
+    if _csc_exe():
+        out.append("csharp")
+    for lang, exe in (("ruby", "ruby"), ("perl", "perl"), ("php", "php"),
+                      ("go", "go"), ("rust", "rustc"), ("vbscript", "cscript")):
+        if shutil.which(exe) and lang not in out:
+            out.append(lang)
+    out.append("batch")
+    return out
+
+
+def _decode_console_bytes(b):
+    if not b:
+        return ""
+    try:
+        return b.decode("utf-8")
+    except Exception:
+        try:
+            return b.decode("mbcs", "replace")
+        except Exception:
+            return b.decode("utf-8", "replace")
+
+
+def run_code(code, language="python", timeout=8.0):
+    """Run a small snippet in any common language that is installed locally."""
+    code = str(code or "")
+    if not code.strip():
+        return "code 不能为空。"
+    if len(code) > 30000:
+        return "代码太长（最多 30000 字符），先精简。"
+    lang = str(language or "python").strip().lower()
+    lang = _CODE_ALIASES.get(lang, lang)
+    if lang == "python":
+        return run_python(code, timeout)
+    available = available_code_languages()
+    if lang not in available:
+        return "本机没有可用的 %s 运行环境。当前可用：%s。可以改用 Python，或直接写思路。" % (
+            language or lang, "、".join(available))
+    try:
+        limit = max(1.0, min(float(timeout), 20.0))
+    except Exception:
+        limit = 8.0
+    tmp = tempfile.mkdtemp(prefix="dsh_code_", dir=os.getcwd())
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    start = time.time()
+    deadline = start + limit
+    try:
+        def run_cmd(cmd):
+            left = deadline - time.time()
+            if left < 0.4:
+                raise subprocess.TimeoutExpired(cmd, limit)
+            return subprocess.run(cmd, cwd=os.getcwd(), env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  timeout=left)
+
+        def as_text(p, prefix=""):
+            out = _decode_console_bytes(p.stdout)
+            err = _decode_console_bytes(p.stderr)
+            s = prefix + out
+            if err:
+                s += ("\n[stderr]\n" if s else "[stderr]\n") + err
+            s = (s or "(没有输出)").strip()
+            if p.returncode != 0:
+                s += "\n[exit code %d]" % p.returncode
+            return s[:5000] + ("\n…（输出已截断）" if len(s) > 5000 else "")
+
+        if lang == "powershell":
+            exe = shutil.which("pwsh") or shutil.which("powershell")
+            f = os.path.join(tmp, "main.ps1")
+            with open(f, "w", encoding="utf-8-sig") as fh:
+                fh.write("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+                         "$OutputEncoding = [Console]::OutputEncoding\n" + code)
+            p = run_cmd([exe, "-NoLogo", "-NoProfile", "-NonInteractive",
+                         "-ExecutionPolicy", "Bypass", "-File", f])
+            return as_text(p)
+        if lang == "java":
+            f = os.path.join(tmp, "Main.java")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            p = run_cmd([shutil.which("java"), "-Dfile.encoding=UTF-8", f])
+            return as_text(p)
+        if lang == "javascript":
+            f = os.path.join(tmp, "main.js")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            if shutil.which("node"):
+                p = run_cmd([shutil.which("node"), f])
+            else:
+                p = run_cmd([shutil.which("cscript"), "//nologo", "//E:JScript", f])
+            return as_text(p)
+        if lang == "csharp":
+            exe_out = os.path.join(tmp, "program.exe")
+            f = os.path.join(tmp, "Program.cs")
+            with open(f, "w", encoding="utf-8-sig") as fh:
+                fh.write(code)
+            cp = run_cmd([_csc_exe(), "/nologo", "/out:" + exe_out, f])
+            if cp.returncode != 0:
+                return as_text(cp, "C# 编译失败：\n")
+            p = run_cmd([exe_out])
+            return as_text(p)
+        if lang in ("ruby", "perl", "php"):
+            f = os.path.join(tmp, "main." + {"ruby": "rb", "perl": "pl", "php": "php"}[lang])
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            p = run_cmd([shutil.which(lang), f])
+            return as_text(p)
+        if lang == "go":
+            f = os.path.join(tmp, "main.go")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            p = run_cmd([shutil.which("go"), "run", f])
+            return as_text(p)
+        if lang == "rust":
+            f = os.path.join(tmp, "main.rs")
+            out = os.path.join(tmp, "program.exe")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            cp = run_cmd([shutil.which("rustc"), "-O", "-o", out, f])
+            if cp.returncode != 0:
+                return as_text(cp, "Rust 编译失败：\n")
+            p = run_cmd([out])
+            return as_text(p)
+        if lang == "batch":
+            f = os.path.join(tmp, "main.cmd")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            p = run_cmd([os.environ.get("COMSPEC", "cmd.exe"), "/c", f])
+            return as_text(p)
+        if lang == "vbscript":
+            f = os.path.join(tmp, "main.vbs")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            p = run_cmd([shutil.which("cscript"), "//nologo", "//E:VBScript", f])
+            return as_text(p)
+        return "暂不支持 %s。" % lang
+    except subprocess.TimeoutExpired as e:
+        out = _decode_console_bytes(e.stdout)
+        err = _decode_console_bytes(e.stderr)
+        return ("%s 超时（%.1fs）。\n%s%s\n可以缩短循环、减少输入或换一种算法。"
+                % (lang, limit, out[:1000], err[:1000]))
+    except Exception as e:
+        return "run_code 失败：%s: %s" % (type(e).__name__, str(e)[:200])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +519,104 @@ def _format_results(query, results, source):
     return "\n".join(lines)
 
 
+def _tavily_api_key():
+    """Read a Tavily key from env or a small local config file.
+
+    No key is ever written to the result/trace. A user can set
+    TAVILY_API_KEY, or put `TAVILY_API_KEY=tvly-...` in .env / tavily_key.txt.
+    """
+    for name in ("TAVILY_API_KEY", "TAVILY_KEY"):
+        v = (os.environ.get(name) or "").strip()
+        if v:
+            return v
+    paths = [
+        os.path.join(os.getcwd(), ".env"),
+        os.path.join(os.getcwd(), "tavily_key.txt"),
+        os.path.join(PROJECT_ROOT, ".env"),
+        os.path.join(PROJECT_ROOT, "tavily_key.txt"),
+        os.path.join(os.path.expanduser("~"), ".tavily_key"),
+        os.path.join(os.path.expanduser("~"), ".env"),
+    ]
+    seen = set()
+    for path in paths:
+        if path in seen or not os.path.isfile(path):
+            continue
+        seen.add(path)
+        try:
+            if os.path.getsize(path) > 100000:
+                continue
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" in line and "TAVILY" in line.split("=", 1)[0].upper():
+                        v = line.split("=", 1)[1].strip().strip('"').strip("'")
+                        if v:
+                            return v
+                    elif path.endswith((".tavily_key", "tavily_key.txt")) and "=" not in line:
+                        return line.strip('"').strip("'")
+        except OSError:
+            continue
+    return ""
+
+
+def _tavily_search(query, timeout=10.0, key=None):
+    """Call Tavily Search. Returns (data, error); never includes the key in error."""
+    key = key or _tavily_api_key()
+    if not key:
+        return None, "未配置 TAVILY_API_KEY"
+    payload = {
+        "query": str(query)[:400],
+        "search_depth": (os.environ.get("TAVILY_SEARCH_DEPTH") or "advanced").strip().lower(),
+        "max_results": 8,
+        "include_answer": True,
+        "topic": "general",
+    }
+    try:
+        resp = dsh_http.post_json("https://api.tavily.com/search", payload, key,
+                                  timeout=max(2.0, min(float(timeout), 30.0)),
+                                  max_bytes=2 * 1024 * 1024)
+    except Exception as e:
+        return None, "Tavily 请求失败：%s" % str(e)[:160]
+    if resp.status != 200:
+        msg = ""
+        try:
+            import json as _json
+            j = _json.loads(resp.body.decode("utf-8", "replace"))
+            if isinstance(j, dict):
+                det = j.get("detail")
+                if isinstance(det, dict):
+                    det = det.get("error") or det.get("message") or det
+                msg = str(det or j.get("message") or j.get("error") or "")
+        except Exception:
+            pass
+        msg = dsh_http.redact(msg or ("HTTP %s" % resp.status), key)[:200]
+        return None, "Tavily HTTP %s：%s" % (resp.status, msg)
+    try:
+        import json as _json
+        data = _json.loads(resp.body.decode("utf-8", "replace"))
+    except Exception as e:
+        return None, "Tavily 返回不是 JSON：%s" % str(e)[:120]
+    raw = data.get("results") if isinstance(data, dict) else None
+    results = []
+    for r in (raw or []):
+        if not isinstance(r, dict):
+            continue
+        url = str(r.get("url") or "").strip()
+        title = _trim(str(r.get("title") or ""), 140)
+        if not url.startswith("http") or not title:
+            continue
+        snippet = _trim(str(r.get("content") or r.get("snippet") or ""), 360)
+        results.append({"title": title, "url": url, "snippet": snippet, "engine": "Tavily"})
+        if len(results) >= SEARCH_TOP_K:
+            break
+    answer = str(data.get("answer") or "").strip() if isinstance(data, dict) else ""
+    if not results and not answer:
+        return None, "Tavily 没有返回可用结果"
+    return {"results": results, "answer": answer}, None
+
+
 def web_search(query, timeout=SEARCH_TIMEOUT):
     """返回一个可以直接塞进 tool 消息的字符串。"""
     global _LAST_BAIDU_AT
@@ -350,6 +628,28 @@ def web_search(query, timeout=SEARCH_TIMEOUT):
         return _SEARCH_CACHE[ck]
     started = time.time()
     deadline = started + max(2.0, min(float(timeout or SEARCH_TIMEOUT), SEARCH_TIMEOUT))
+    errors = []
+
+    # Tavily first when a key is configured. Its API answer + results are
+    # usually much cleaner than scraping search-result HTML.
+    if _tavily_api_key():
+        remain = deadline - time.time()
+        if remain > 1.8:
+            # Leave part of the 12s web_search budget for the public-search
+            # fallback if Tavily errors/times out.
+            tav_budget = min(7.0, max(1.8, (remain - 0.2) * 0.62))
+            data, herr = _tavily_search(q, timeout=tav_budget)
+            if data:
+                if data.get("results"):
+                    text = _format_results(q, data["results"], "Tavily")
+                else:
+                    text = "搜索：%s\n引擎：Tavily，未返回结果列表，只返回了摘要。" % q
+                if data.get("answer"):
+                    text += "\nTavily 自动摘要（只是线索，仍以点开的原文为准）：\n" + data["answer"][:1200]
+                _SEARCH_CACHE[ck] = text
+                return text
+            errors.append(herr or "Tavily 无结果")
+            dsh_http.debug_log("SEARCH Tavily failed: %s" % str(herr)[:200])
 
     # 百度对中英文都还行，先试它；失败再换 360。
     # 注意：不要在这里用 curl 兜底夸克。Windows 自带 curl.exe 是 Schannel 版，
@@ -368,7 +668,6 @@ def web_search(query, timeout=SEARCH_TIMEOUT):
         for cand in ((host + " " + rest).strip(), rest):
             if cand and cand.lower() != q.lower() and cand not in queries:
                 queries.append(cand)
-    errors = []
     for qq in queries:
         for key in order:
             remain = deadline - time.time()
@@ -713,15 +1012,31 @@ def run_tool(name, args, timeout=None, write_handler=None):
         if name == "read_file":
             return dsh_skills.read_text_file(str(a.get("path", "")))
         if name == "run_python":
-            return run_python(a.get("code", ""), timeout=timeout or 8.0)
+            return run_python(a.get("code", ""), timeout=_code_budget(a, timeout))
+        if name == "run_code":
+            return run_code(a.get("code", ""), str(a.get("language", "python")),
+                            timeout=_code_budget(a, timeout))
         if name == "write_file":
             if write_handler is None:
                 return "write_file 失败：当前上下文不能写文件。"
             return write_handler(a.get("path", ""), a.get("content", ""),
                                  a.get("description", ""))
-        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、write_file、crypto、skill、read_file、run_python。" % name
+        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、write_file、crypto、skill、read_file、run_python、run_code。" % name
     except Exception as e:
         return "工具 %s 运行出错：%s: %s" % (name, type(e).__name__, str(e)[:250])
+
+
+def _code_budget(args, outer_timeout):
+    """Model-requested seconds, clipped to both 20s and the outer tool budget."""
+    try:
+        want = float(args.get("timeout") or 8)
+    except Exception:
+        want = 8.0
+    try:
+        outer = float(outer_timeout) if outer_timeout else 20.0
+    except Exception:
+        outer = 20.0
+    return max(0.8, min(want, 20.0, max(0.8, outer - 0.2)))
 
 
 # 给模型的工具说明。保持朴素，别写太长占 context。
@@ -731,6 +1046,7 @@ TOOLS = [
         "function": {
             "name": "web_search",
             "description": "搜一下网页。给几个关键词，返回几条真实的标题、链接和摘要。"
+                           "配置了 Tavily 时优先使用 Tavily（带自动摘要），失败则自动回退百度/360。"
                            "新闻、人物、机构、价格、时间这些外面的事先搜它。"
                            "别用 site: 语法，直接写机构全称或网站名。",
             "parameters": {
@@ -864,6 +1180,25 @@ TOOLS = [
                 "type": "object",
                 "properties": {
                     "code": {"type": "string", "description": "完整可执行的 Python 代码，最后用 print 输出关键结果"},
+                    "timeout": {"type": "integer", "description": "可选运行秒数，1-20，默认 8"}
+                },
+                "required": ["code"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_code",
+            "description": "用其他语言运行一小段代码，返回 stdout/stderr。language 可选："
+                           "python、powershell、java、javascript、csharp、ruby、perl、php、go、rust、batch、vbscript；"
+                           "本机没装的会提示可用列表。默认最多 8 秒（可选 timeout，上限 20）。"
+                           "适合用不同语言写密码穷举、算法验证或数据处理。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {"type": "string", "description": "完整可执行的代码，最后把关键结果输出到 stdout"},
+                    "language": {"type": "string", "description": "语言，默认 python；也可用 powershell、java、javascript、csharp 等"},
                     "timeout": {"type": "integer", "description": "可选运行秒数，1-20，默认 8"}
                 },
                 "required": ["code"],

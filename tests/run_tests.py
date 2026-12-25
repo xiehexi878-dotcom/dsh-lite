@@ -226,7 +226,7 @@ def tool_names(body):
 
 def check_tools(body):
     names = tool_names(body)
-    assert names == ["web_search", "web_fetch", "calculate", "count_list", "write_file", "crypto", "skill", "read_file", "run_python"], "工具列表不对：%r" % names
+    assert names == ["web_search", "web_fetch", "calculate", "count_list", "write_file", "crypto", "skill", "read_file", "run_python", "run_code"], "工具列表不对：%r" % names
 
 
 def get_env(quiet=True):

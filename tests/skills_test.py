@@ -62,6 +62,18 @@ check("run_python basic", "42" in dsh_tools.run_tool("run_python", {"code": "pri
 check("run_python sees project modules", "khoor" in dsh_tools.run_tool("run_python", {"code": "import dsh_crypto as c; print(c._rot_alpha('hello',3))"}))
 check("run_python reports stderr", "ValueError" in dsh_tools.run_tool("run_python", {"code": "raise ValueError('boom')"}))
 check("run_python timeout", "超时" in dsh_tools.run_python("import time; time.sleep(2)", timeout=0.5))
+langs = dsh_tools.available_code_languages()
+check("run_code language list", {"python", "powershell", "java", "javascript", "csharp"} <= set(langs), str(langs))
+check("run_code python delegate", "42" in dsh_tools.run_tool("run_code", {"code": "print(6*7)", "language": "python"}))
+if "powershell" in langs:
+    check("run_code powershell", "42" in dsh_tools.run_tool("run_code", {"code": "Write-Output (6*7)", "language": "powershell"}))
+if "java" in langs:
+    check("run_code java", "42" in dsh_tools.run_tool("run_code", {"code": "public class Main{public static void main(String[] a){System.out.println(6*7);}}", "language": "java"}))
+if "javascript" in langs:
+    check("run_code javascript", "42" in dsh_tools.run_tool("run_code", {"code": "WScript.Echo(6*7);", "language": "javascript"}))
+if "csharp" in langs:
+    check("run_code csharp", "42" in dsh_tools.run_tool("run_code", {"code": "class Program { static void Main() { System.Console.WriteLine(6*7); } }", "language": "csharp"}))
+check("run_code unknown language", "本机没有" in dsh_tools.run_tool("run_code", {"code": "print(1)", "language": "cobol-unknown"}))
 
 print("---- 通过 %d，失败 %d ----" % (passed, failed))
 sys.exit(1 if failed else 0)

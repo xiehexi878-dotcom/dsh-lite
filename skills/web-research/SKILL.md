@@ -11,7 +11,7 @@ Use this when the answer depends on facts outside the prompt. For a self-contain
 
 1. Restate exactly what is asked: which entity, what date or number, what unit, and what output format.
 2. Search with concrete keywords. Prefer official sites, primary documents, government/school pages or the original announcement. `site:` is not supported; put the organisation name in the query instead.
-3. Snippets are leads, not evidence. Open the most promising results with `web_fetch`; prefer the original page. If a page is 403, a captcha, a timeout or empty JS shell, treat that source as unavailable and try another result or wording.
+3. Snippets and any "Tavily 自动摘要" are leads, not evidence. Open the most promising results with `web_fetch`; prefer the original page. If a page is 403, a captcha, a timeout or empty JS shell, treat that source as unavailable and try another result or wording.
 4. If the first query is noisy, change the wording, add the year/document title/institution name, or translate key terms. Do not keep repeating the same query.
 5. For numbers, dates, ranges and counts, list the candidate figures and check units, period definitions and arithmetic. Use `calculate` or `count_list` for exact work.
 6. Answer only what was asked, in the requested language and format. If the evidence is insufficient, say so plainly; do not invent a number or a source.
