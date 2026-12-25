@@ -815,6 +815,24 @@ def compact_tool_history(messages, threshold=8000, keep_recent=2,
     return max(0, before - after)
 
 
+def fast_final_messages(messages, per_result=500):
+    """A short-context last resort for a final answer after model timeouts."""
+    if len(messages) < 2:
+        return messages
+    notes = []
+    for m in messages[2:]:
+        if m.get("role") != "tool":
+            continue
+        text = str(m.get("content") or "").strip()
+        if text:
+            notes.append("[tool: %s] %s" % (m.get("name") or "tool", text[:per_result]))
+    digest = "\n".join(notes)[-12000:]
+    tail = {"role": "user", "content":
+            "时间不够了，已停止调用工具。下面是此前工具结果的压缩摘要；请只依据原题与摘要直接写最终答案，"
+            "只输出答案，不要再调用工具，不要解释。\n\n" + (digest or "（没有可用工具摘要）")}
+    return [messages[0], messages[1], tail]
+
+
 def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log):
     tools_supported = True
     round_no = 0
@@ -822,6 +840,7 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
     hard_cap = max_rounds + 4
     final_mode = False
     final_after_timeout = False
+    fast_context_used = False
     tool_calls_used = 0
     final_nudge = ("好了，时间差不多了，先不查了。工具已停用，现在开始最终回答："
                    "直接按题目要求写答案，用题目那种语言，像平时回消息一样简短自然，"
@@ -893,6 +912,13 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
                 final_after_timeout = True
                 continue
             if force_final and left_now > 8.0 and (is_timeout or is_retryable_http):
+                if not fast_context_used:
+                    try:
+                        messages[:] = fast_final_messages(messages)
+                        fast_context_used = True
+                        log("最终回答超时；已把工具证据压成短摘要，再请求一次最终答案")
+                    except Exception as ce:
+                        log("压缩最终回答上下文失败：%s" % str(ce)[:100])
                 log("最终回答请求失败，剩余 %.0fs；再请求一次最终答案" % left_now)
                 continue
             if force_final or (not force_final and left_now <= 12.0):
