@@ -56,7 +56,7 @@ dsh-lite/
 ├─ vendor/pypdf/           纯 Python 的 PDF 阅读库（从 pip 装进项目，解压即用）
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
-│  ├─ crypto_test.py       密码学自测 35 项（各经典/编码算法 + 自动层叠）
+│  ├─ crypto_test.py       密码学自测 37 项（各经典/编码算法 + 自动层叠）
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
 │  └─ 最近一次验收输出.txt 本次实际跑出来的输出
@@ -167,7 +167,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
   最后一次在 10:00 左右本机复跑时遇到“百度验证码 + 360 无解析结果”而失败（更早网络畅通时通过过；
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
-- `tests/crypto_test.py`：**35/35 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4，以及 base64→Caesar / base64→hex 这种层叠自动识别。
+- `tests/crypto_test.py`：**37/37 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
 详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。
@@ -178,10 +178,16 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 
 - `method="auto"`：先列一层直解（base64/hex/base32/url/morse/binary/A1Z26/Bacon/Polybius/Atbash/Caesar/railfence/Vigenere 自动等），再试常见层叠，按“像不像正常文字”排序；真正明文通常排最前。
 - 单独方法：`base64`、`base32`、`hex`、`base58`、`base85`、`url`、`html`、`unicode`、`morse`、`binary`、`octal`、`a1z26`、`bacon`、`polybius`、`caesar`（可带 shift）、`rot13`、`rot47`、`atbash`、`affine`、`railfence`（可带 rails）、`vigenere`（key）、`columnar`、`keyboard`、`xor`、`rc4`、`analyze`。
+- **Hill 密码（12/25 新增）**：`crypto(text, method="hill", key=...)`。key 可以是按行写的矩阵（如 `"3,3;2,5"`），也可以用一段确定在明文里的连续短语作为已知明文攻击的 crib；会自动试块大小 2/3/4/5/6/8、所有对齐位置，找到可逆矩阵后解出全文。
 - base64 解出来是二进制时，不再只说“失败”，会返回字节数、开头 hex、熵和常见文件魔数提示（zip/gzip/pdf/OpenSSL 等），让模型知道是不是还要下一层密钥。
 - **顺带修了两个降低准确率的问题**：`dsh_http.py` 原来把 socket 读超时硬封在 25 秒，`dsh_lite.ModelClient.chat` 又把单次模型请求封在 70 秒。Crypto 题模型要多想一会儿，常常 30~120 秒才回第一个字节，于是被我们自己的客户端掐断。现在 socket 上限跟着这次请求的总时限，单次模型请求在长预算（`DSH_BUDGET>=300`）下最多等 120 秒；普通榜单仍是原来的 65 秒单次上限。
 
 **真实 Crypto Bench 情况（不粉饰）**：`crypto-bench@v1` 共 100 题，每轮随机 1 题，单题 900 秒。我交的 4 轮抽到 `c-028`、`c-076`、`c-042`、`c-070`，全都是同一种“大段高熵 base64 密文 + 一个业务问题”，题干没有给算法、密钥或口令。模型用 `crypto(auto)`、`analyze`、`xor`、`rc4` 试过也没解开，并且前四次都没能在客户端超时前交出最终答案，**账号当前 Crypto Bench 是 0.00%（当时第 15 名，榜单上的参赛者也全是 0.00%）**。所以这次能确认的是“工具覆盖和自测准确性提升了”，不能说 Crypto Bench 分数已经提高。要有突破，需要老师补充这类密文的算法/密钥，或后再做更深一步的密码分析。
+
+**12/25 更新**：今天两轮明确标注 `# Hill 密码`（明文按 UTF-8 转整数、密文 base64；1808 字节=452 个 4 字节块；块重复统计支持 n=4；没有给 key）。我做了：
+已知明文 crib 的全偏移枚举（同一密文内“白杨站+行李包裹/签收手续/包裹”等组合，以及跨两份密文共用“白杨站”的假设）都没命中；
+尝试从第二个 Hill 密文假设同 key 也不通（两份没有相同 4 字节块）。z3 的 UTF-8 状态机 + det(A) 奇数约束分别试过全段 600 秒、64-block 窗口 120 秒、16-block 窗口 60 秒，结果都是 **unknown**；
+纯 CJK 相位窗口为 UNSAT（文本显然混有 ASCII/标点/换行或 lead 范围更宽）。两轮实际题：`c-766365` 交卷但 0/1（137,411 Token，171.87 s）；`c-7DC955` 模型超时后平台未受理，需续跑。**所以真实的 Hill 密码准确率目前仍是 0，不能吹成“已破解”。**具体记录见 `平台跑分记录.md` 第五节。
 
 ### 真实平台跑分（2026-12-24，WebSearch Bench v1，5 题）
 

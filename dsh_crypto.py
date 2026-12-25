@@ -540,6 +540,100 @@ def _rc4(key, data):
     return bytes(out)
 
 
+# ------------------------- Hill 密码（字节模 256） -------------------------
+
+def _det_int(A):
+    n = len(A)
+    if n == 1:
+        return int(A[0][0])
+    if n == 2:
+        return int(A[0][0]) * int(A[1][1]) - int(A[0][1]) * int(A[1][0])
+    total = 0
+    for j in range(n):
+        minor = [[A[r][cc] for cc in range(n) if cc != j] for r in range(1, n)]
+        term = int(A[0][j]) * _det_int(minor)
+        total += term if j % 2 == 0 else -term
+    return total
+
+
+def _matrix_inv256(A):
+    n = len(A)
+    d = _det_int(A)
+    if d == 0 or math.gcd(d, 256) != 1:
+        return None
+    invd = pow(d % 256, -1, 256)
+    adj = [[0] * n for _ in range(n)]
+    for i in range(n):
+        for j in range(n):
+            minor = [[A[r][cc] for cc in range(n) if cc != j]
+                     for r in range(n) if r != i]
+            md = _det_int(minor) if minor else 1
+            adj[j][i] = (md if (i + j) % 2 == 0 else -md) % 256
+    return [[(v * invd) % 256 for v in row] for row in adj]
+
+
+def _parse_hill_key(key):
+    nums = [int(x) % 256 for x in re.findall(r"-?\d+", str(key or ""))]
+    if len(nums) < 4:
+        return None
+    n = int(round(len(nums) ** 0.5))
+    if n * n != len(nums) or n < 2 or n > 12:
+        return None
+    return [nums[i * n:(i + 1) * n] for i in range(n)]
+
+
+def _hill_direct(raw, A):
+    n = len(A)
+    if len(raw) % n:
+        return "Hill 密文的字节数 %d 不是矩阵维度 %d 的倍数，先确认块大小。" % (len(raw), n)
+    Minv = _matrix_inv256(A)
+    if Minv is None:
+        return "这个 Hill 矩阵在模256下不可逆（det 为偶数），不能唯一解密。"
+    out = bytearray()
+    for i in range(0, len(raw), n):
+        blk = raw[i:i + n]
+        for r in range(n):
+            out.append(sum(Minv[r][c] * blk[c] for c in range(n)) % 256)
+    text = _bytes_text(bytes(out))
+    if text is not None:
+        return text
+    return "Hill 解出来不是合法 UTF-8（%d 字节，开头 %s）。可能 key 不对或块大小不对。" % (len(out), bytes(out[:24]).hex())
+
+
+def _hill_phrase_attack(raw, phrase):
+    """如果知道一段一定在明文里的连续短语，用它反推 Hill 矩阵（块大小 2/4/8）。"""
+    pb = phrase.encode("utf-8")
+    for n in (2, 3, 4, 5, 6, 8):
+        if n * n > len(pb) or len(raw) % n:
+            continue
+        for off in range(0, len(pb) - n * n + 1):
+            sl = pb[off:off + n * n]
+            P = [[sl[k * n + r] for k in range(n)] for r in range(n)]
+            Pinv = _matrix_inv256(P)
+            if Pinv is None:
+                continue
+            for t in range(0, len(raw) - n * n + 1, n):
+                cb = raw[t:t + n * n]
+                C = [[cb[k * n + r] for k in range(n)] for r in range(n)]
+                K = [[sum(C[r][z] * Pinv[z][c] for z in range(n)) % 256 for c in range(n)] for r in range(n)]
+                Kinv = _matrix_inv256(K)
+                if Kinv is None:
+                    continue
+                out = bytearray()
+                for i in range(0, len(raw), n):
+                    blk = raw[i:i + n]
+                    for r in range(n):
+                        out.append(sum(Kinv[r][c] * blk[c] for c in range(n)) % 256)
+                try:
+                    txt = out.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                if all(ch.isprintable() or ch in "\r\n\t" for ch in txt):
+                    return ("用了%s字节窗口、%d 维，恢复出加密矩阵 K=%s\n明文：\n%s" %
+                            (len(sl), n, K, txt[:3000]))
+    return None
+
+
 # ------------------------- 子串解包的自动候选 -------------------------
 
 def _simple_candidates(text):
@@ -902,7 +996,26 @@ def crypto(text, method="auto", key="", shift=None):
             return "xor 单字节暴力没解出可读文字；给一个 key 再试（key 可以是文字或 hex）。"
         vals.sort(key=lambda x: x[0], reverse=True)
         return "xor 单字节自动试（英文/中文）：\n" + _format_candidates("", [("key=0x%02x（%s）" % (k, label), s) for _, k, label, s in vals[:8]])
-    return "不认识的 method：%s。可用：auto、base64、base32、hex、base58、base85、url、html、unicode、morse、binary、octal、decimal、a1z26、bacon、polybius、rot13、rot47、atbash、reverse、keyboard、caesar、affine、railfence、vigenere、columnar、rc4、xor、analyze。" % m
+    if m in ("hill", "hill_cipher", "希尔"):
+        hx = re.sub(r"[\s,:-]", "", t)
+        raw = _b64raw(t)
+        if raw is None and hx and len(hx) % 2 == 0 and re.fullmatch(r"[0-9a-fA-F]+", hx):
+            raw = bytes.fromhex(hx)
+        if raw is None:
+            raw = t.encode("utf-8")
+        A = _parse_hill_key(key)
+        if A:
+            return _hill_direct(raw, A)
+        if key:
+            got = _hill_phrase_attack(raw, key)
+            if got:
+                return got
+            return ("把 key 当已知明文短语试了，没找到能解出合法 UTF-8 的位置/矩阵。"
+                    " Hill 需要矩阵（如 key=\"3,3,2,5\"）或一段确实连续出现在明文里的短语（如 key=\"白杨站...\"）。")
+        return ("Hill 密码需要 key：给加密矩阵（按行写，例如 key=\"3,3,2,5\" 或 3,3;2,5），"
+                "或者给一段确定在明文里的连续短语（如 key=\"白杨站\"），我会用已知明文攻击反推矩阵。"
+                " 不知道块大小时可先看密文字节数：4-byte 块重复多通常 n=4。")
+    return "不认识的 method：%s。可用：auto、base64、base32、hex、base58、base85、url、html、unicode、morse、binary、octal、decimal、a1z26、bacon、polybius、rot13、rot47、atbash、reverse、keyboard、caesar、affine、railfence、vigenere、columnar、rc4、xor、hill、analyze。" % m
 
 
 def crypto_tool_result(text, method="auto", key="", shift=None):

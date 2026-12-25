@@ -68,6 +68,17 @@ check("base64 binary info", c.crypto(base64.b64encode(bytes(range(256))).decode(
 check("rot47", c.crypto(c._rot47("flag{rot47}"), "rot47"), "flag{rot47}")
 check("reverse", c.crypto("}desrever{", "reverse"), "{reversed}")
 
+# Hill：4x4 字节矩阵；直接给矩阵、以及给一段已知明文短语两种解密路径。
+SAMPLE_HILL_K = [[121, 66, 189, 242], [33, 6, 240, 132], [119, 98, 240, 243], [203, 77, 118, 77]]
+SAMPLE_HILL_PT = "白杨站转来的行李包裹有多少件已办完签收手续？这是 Hill 测试。".encode("utf-8")
+SAMPLE_HILL_PT += b" " * ((-len(SAMPLE_HILL_PT)) % 4)
+SAMPLE_HILL_CIPHER = bytes(sum(SAMPLE_HILL_K[r][j] * SAMPLE_HILL_PT[i + j] for j in range(4)) % 256
+                            for i in range(0, len(SAMPLE_HILL_PT), 4) for r in range(4))
+SAMPLE_HILL_B64 = base64.b64encode(SAMPLE_HILL_CIPHER).decode()
+SAMPLE_HILL_KEY = ";".join(",".join(map(str, row)) for row in SAMPLE_HILL_K)
+check("hill direct", c.crypto(SAMPLE_HILL_B64, "hill", key=SAMPLE_HILL_KEY), "白杨站转来的行李包裹")
+check("hill known phrase", c.crypto(SAMPLE_HILL_B64, "hill", key="白杨站转来的行李包裹"), "白杨站转来的行李包裹")
+
 # 自动：应给出候选；能直接识别出来的，正确明文应排在前面
 check("auto caesar top", c.crypto("KHOOR ZRUOG", "auto"), "输入 -> caesar(-3)\n  HELLO WORLD")
 check("auto atbash", c.crypto("gsrh rh z gvhg", "auto"), "this is a test")

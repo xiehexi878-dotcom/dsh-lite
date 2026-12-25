@@ -754,7 +754,7 @@ TOOLS = [
             "name": "crypto",
             "description": "密码学/编码解码小工具。能解 base64、base32、hex、base58、url、morse、binary、"
                            "a1z26、bacon、polybius、caesar、rot13、atbash、affine、railfence、"
-                           "vigenere、columnar、keyboard、xor、rc4 等；method=auto 会自动试常见层叠并按"
+                           "vigenere、columnar、keyboard、xor、rc4、hill（给矩阵或已知明文短语）等；method=auto 会自动试常见层叠并按"
                            "像不像正常文字排行。不知道是什么就用 auto，再把密文原样贴给 text。",
             "parameters": {
                 "type": "object",
