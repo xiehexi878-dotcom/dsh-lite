@@ -22,3 +22,15 @@ If one query does not work, move down this ladder instead of repeating it:
 - Searching a synthetic company name from an encrypted/cipher question. The answer is inside the encrypted material; use `cryptanalysis` skill instead.
 - Asking the whole question as one long query. Short, distinctive keywords work better.
 - Repeating the same query after a captcha. Wait for another result or switch wording.
+
+## A complete evidence trail (human-note style)
+
+Good:
+
+1. `web_search("Candidate Name 2021 annual report coverage")` → returned an official page titled `...`.
+2. `web_fetch("https://official.example/report")` → the page says: `the exact line or number you rely on`.
+3. Answer in one short natural paragraph: name the page/organisation, state the number, and don't dump the whole search log.
+
+Bad: `web_search` → `web_fetch("https://www.bing.com/search?q=...")` → treat a snippet as proof. A search-results page only contains links; it is not the source.
+
+If you cannot get the original page, say which query you tried and what the best available source actually supports. A missing source is better than a fabricated citation.
