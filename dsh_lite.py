@@ -62,12 +62,13 @@ Before you finish, re-read the question and check your answer against every cons
 
 __SKILLS__
 
-Today is __DATE__."""
+For the current date or time, use run_python."""
 
 
 def build_system_prompt():
-    return (SYSTEM_PROMPT.replace("__SKILLS__", dsh_skills.render_catalog())
-            .replace("__DATE__", time.strftime("%Y-%m-%d %H:%M")))
+    # Keep the system prefix byte-for-byte stable during a run so the model
+    # provider can reuse KV cache. Volatile time belongs in tool output.
+    return SYSTEM_PROMPT.replace("__SKILLS__", dsh_skills.render_catalog())
 
 
 # ---------------------------------------------------------------------------

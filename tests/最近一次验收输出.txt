@@ -1,5 +1,5 @@
 dsh-lite 最近一次验收输出（真实运行输出，未改结果）
-整理时间（本机）：2026-12-25 11:27:04
+整理时间（本机）：2026-12-25 14:37:53
 Python：3.13.13 / Windows 11
 
 说明：
@@ -7,8 +7,11 @@ Python：3.13.13 / Windows 11
 - 技能 6 个（新增 multimodal-reading）；工具 10 个。
 - Token 优化：旧工具代码/网页结果压缩（保留最近2组和技能全文）；真实 trace 回放估算累计输入字符降约23%。
 - 多模态升级：扫描/少文字 PDF 取页图、docx/xlsx/pptx 内嵌图片取最多4张，转 image_url 给视觉模型；原图片通道保留。
-- 离线 15/15；密码学 38/38；技能与多语言/压缩 34/34；Tavily 离线 mock 8/8；多模态 16/16；代理 CA 预检见下。
+- 离线 15/15；密码学 39/39；技能与多语言/压缩 34/34；Tavily 离线 mock 8/8；多模态 16/16；代理 CA 预检见下。
 - 最新官方单轮仍为 crypto-39FFA9 Hill：0/1（标准23万元，答18.6万元，未重试）；本次多模态升级尚未在官方多模态题上实跑。
+- KV 前缀：system prompt 不再写当前时间（需要时间用 run_python），工具列表固定、技能目录按字母序稳定；时间/专用内容后置。
+- 合成数据集：classical_cipher_synth_v1.jsonl 59 条/13 类；verify_classical_dataset.py 59/59 通过。
+- 本机没有 DSH_BASEURL/DSH_KEY，真实 agent --baseurl 循环未跑；harness-bench 已更新但所有榜单已封榜，不能提交。
 
 ================ [离线协议测试] python tests/run_tests.py --offline ================
 dsh-lite 本地验收  root=D:\runner\dsh-lite
@@ -146,4 +149,9 @@ mock gateway: http://127.0.0.1:52941/v1
 
 ================ [代理 + 临时 CA] python tests/proxy_ca_test.py ================
 [PASS] CONNECT 走了 2 次，代理认证通过；临时 CA 生效；模型调用 1 次；用时 2.7s
+
+================ [合成古典密码数据集核查] python scripts/verify_classical_dataset.py ================
+dataset: D:\runner\dsh-lite\datasets\classical_cipher_synth_v1.jsonl
+total: 59 families: {'caesar_unknown': 6, 'caesar_known': 4, 'atbash': 4, 'affine': 6, 'railfence': 5, 'vigenere': 6, 'hill_matrix': 8, 'hill_crib': 4, 'layered': 4, 'bacon': 3, 'polybius': 3, 'morse': 3, 'a1z26': 3}
+---- 通过 59，失败 0 ----
 

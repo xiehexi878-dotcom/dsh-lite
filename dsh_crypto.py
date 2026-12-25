@@ -908,12 +908,14 @@ def crypto(text, method="auto", key="", shift=None):
         cands.sort(key=lambda x: _score(x[1]), reverse=True)
         return "没给位移，按英语像不像排的前 8 个（shift 是加密时的前移量）：\n" + "\n".join("%d. %s" % (i + 1, x[0]) for i, x in enumerate(cands[:8]))
     if m in ("affine", "仿射"):
-        try:
-            a = int(key.strip()) if key else None
-        except Exception:
-            a = None
-        if a:
-            return "选了 a=%d，需要 b 参数请用 key=\"a,b\"（这里只支持一个 a）。" % a
+        nums = re.findall(r"-?\d+", str(key or ""))
+        if len(nums) >= 2:
+            a, b = int(nums[0]), int(nums[1])
+            if math.gcd(a, 26) != 1:
+                return "affine 的 a=%d 和 26 不互素，不能唯一解密。" % a
+            return _affine_dec(t, a, b % 26) or "affine 参数不对。"
+        if len(nums) == 1:
+            return "选了 a=%s，还需要 b；请用 key=\"a,b\"（例如 key=\"5,8\"）。" % nums[0]
         cands = _affine_candidates(t)
         return "affine 自动试（a,b）。按像不像排的前 5：\n" + _format_candidates("", [("a=%d,b=%d" % (a, b), v) for a, b, v in cands])
     if m in ("railfence", "rail", "栅栏"):

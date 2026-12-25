@@ -19,6 +19,7 @@ Ruby/Perl/PHP/Go/Rust/batch if they are installed. Ask for an unsupported langua
 
 ## How to call it
 
+- **Generic loop for an unfamiliar problem**: use `write_file` to save `solver.py` in the workspace, run it with `run_python` (or `run_code` in another language), inspect the output, patch the file and rerun. `read_file` is for reading back your script/data. This is the preferred fallback when no built-in method fits — do not wait for a bespoke tool for every cipher.
 - Put your whole snippet in `code`; end with `print(...)` (or `Write-Output` / `System.out.println` / `WScript.Echo` / `Console.WriteLine`) for the result you need. The runner has no display and no notebook state between calls.
 - Keep output short (a few lines). Avoid printing huge arrays; print the best candidates and counts.
 - The project directory is added to `sys.path`; you can `import dsh_crypto as c` to reuse its decoders. Use `crypto` normally for standard methods; use Python for custom combinations/loops.

@@ -58,7 +58,7 @@ dsh-lite/
 ├─ vendor/pypdf/           纯 Python 的 PDF 阅读库（从 pip 装进项目，解压即用）
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
-│  ├─ crypto_test.py       密码学自测 38 项（各经典/编码算法 + 自动层叠）
+│  ├─ crypto_test.py       密码学自测 39 项（各经典/编码算法 + 自动层叠）
 │  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 34 项
 │  ├─ tavily_test.py       Tavily 接入离线测试 8 项
 │  ├─ multimodal_test.py   扫描 PDF/Office 内嵌图片/多图 parts 离线测试 16 项
@@ -262,6 +262,24 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 - 新增第 6 个技能 `multimodal-reading`，提示模型看真正的图片而不是只读文字摘要；核对图例/单位/行标签、页面/内嵌图片来源和失败说明。
 - 新增 `tests/multimodal_test.py` **16/16 通过**：真实生成 PNG、PIL 生成的扫描式 PDF、含 `word/media` 的 OOXML、多图 content parts 等都做了离线验证。
 
+### 通用工具优先 + 稳定前缀 + 合成古典密码数据集（12/25 下午）
+
+按老师这次的架构要求做了三处核对/修复：
+
+- **system prompt 不再带动态时间**。原先 `build_system_prompt()` 每次把 `Today is YYYY-MM-DD HH:MM` 填进去；现在只留固定身份、
+  通用原则与排序稳定的技能目录；需要当前时间时让模型用 `run_python` 取。工具列表也保持固定顺序，不根据题目动态增删；
+  题目相关/专用内容放到后面的 user 与按需加载的技能里，尽量保护可复用的 KV 前缀。
+- **通用工具优先**：`cryptanalysis`、`python-computation` 明确建议用 `write_file` 写 `solver.py` → `run_python`/`run_code` 执行 →
+  `read_file` 回读 → 修改重跑。`crypto` 的快捷方法只是省力入口，不再是 solve 的唯一路径；多语言代码通过 `run_code` 用。
+- **自建古典密码数据集**：`datasets/classical_cipher_synth_v1.jsonl`，59 条，13 个家族（Caesar、Atbash、仿射、栅栏、Vigenere、
+  Hill 已知矩阵/已知 16 字节 crib、Base64+Caesar 层叠、Bacon、Polybius、Morse、A1Z26）。每条有 prompt/answer/plaintext/ciphertext/audit solution。
+  `scripts/make_classical_dataset.py` 复现生成；`scripts/verify_classical_dataset.py` **59/59 通过**（按记录的 solution 真解回 answer）。
+  同时修了两个数据集暴露出的解码 bug：仿射密码传入 `key="a,b"` 之前因按整数解析而失效；Hill 已知短语攻击支持 `shift=n` 指块大小。
+- `scripts/eval_classical_dataset.py` 可按老师的方式逐条运行：
+  `dsh.exe --baseurl ... --key ... prompt <prompt>`，解析 `<hb_result>` 计算 accuracy@1。**本机没有 `DSH_BASEURL` / `DSH_KEY` 等真实模型凭据**，
+  所以真正的 agent 循环测试还没跑；`harness-bench` 已更新到 `63399ff45c726393`，但 list 显示所有 visible 版本均已封榜，暂时不能提交。
+  本轮没有编造测试结果或提交成功。
+
 ## 6. 自测结果（本次实际跑出来的）
 
 - `python tests\run_tests.py --offline`：**15/15 通过**（写文件、多工具、多模态、错误处理、DSML 收尾回归等）。
@@ -269,7 +287,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
   最后一次在 10:00 左右本机复跑时遇到“百度验证码 + 360 无解析结果”而失败（更早网络畅通时通过过；
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
-- `tests/crypto_test.py`：**38/38 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
+- `tests/crypto_test.py`：**39/39 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
 - `tests/skills_test.py`：**34/34 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
 - `tests/tavily_test.py`：**8/8 通过**（offline mock，未用真实 Tavily key）：key 读取、请求形状、Tavily 摘要、key 不泄漏、401 错误清理、search_depth 设置。
 - `tests/multimodal_test.py`：**16/16 通过**：真实 PNG / Pillow 扫描式 PDF 的页面图 / 带 `word/media` 的 OOXML 内嵌图 / 多个 `image_url` part 与 notes 的组装。

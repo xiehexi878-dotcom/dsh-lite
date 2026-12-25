@@ -1,0 +1,21 @@
+{
+  "dataset": "classical_cipher_synth_v1.jsonl",
+  "seed": 20261225,
+  "total": 59,
+  "counts": {
+    "caesar_unknown": 6,
+    "caesar_known": 4,
+    "atbash": 4,
+    "affine": 6,
+    "railfence": 5,
+    "vigenere": 6,
+    "hill_matrix": 8,
+    "hill_crib": 4,
+    "layered": 4,
+    "bacon": 3,
+    "polybius": 3,
+    "morse": 3,
+    "a1z26": 3
+  },
+  "note": "plaintext/solution only for audit; agent prompt excludes them"
+}
