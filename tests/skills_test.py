@@ -4,6 +4,8 @@ import os
 import re
 import sys
 import json
+import time
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -93,6 +95,31 @@ check("latest tool groups stay intact", len(compact_msgs[-1]["content"]) == 5000
       len(compact_msgs[-2]["tool_calls"][0]["function"]["arguments"]) > 5000)
 check("compaction keeps role sequence valid", [m["role"] for m in compact_msgs] ==
       ["system", "user"] + ["assistant", "tool"] * 4)
+
+class _TimeoutThenFinal:
+    def __init__(self):
+        self.calls = 0
+    def chat(self, messages, tools=None, tool_choice=None, timeout=None):
+        self.calls += 1
+        if self.calls == 1:
+            raise dsh_lite.ModelError("请求超时", status=0, body="")
+        return SimpleNamespace(content="FINAL", tool_calls=[], finish_reason="stop",
+                               assistant_message={"role": "assistant", "content": "FINAL"})
+
+_m = _TimeoutThenFinal()
+_trace = SimpleNamespace(add=lambda *a, **k: None)
+_outputs = SimpleNamespace(write=lambda *a: "")
+_answer = dsh_lite.conversation_loop(_m, [{"role": "system", "content": "s"},
+                                         {"role": "user", "content": "u"}],
+                                    _trace, _outputs, time.time() + 70, 9, lambda *a: None)
+check("timeout then final answer", _answer == "FINAL" and _m.calls == 2, getattr(_m, "calls", None))
+
+_m2 = _TimeoutThenFinal()
+_answer2 = dsh_lite.conversation_loop(_m2, [{"role": "system", "content": "s"},
+                                          {"role": "user", "content": "u"}],
+                                     _trace, _outputs, time.time() + 30, 9, lambda *a: None)
+check("final timeout retries then succeeds", _answer2 == "FINAL" and _m2.calls == 2,
+      getattr(_m2, "calls", None))
 
 print("---- 通过 %d，失败 %d ----" % (passed, failed))
 sys.exit(1 if failed else 0)

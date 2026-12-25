@@ -59,7 +59,7 @@ dsh-lite/
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
 │  ├─ crypto_test.py       密码学自测 39 项（各经典/编码算法 + 自动层叠）
-│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 34 项
+│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 36 项
 │  ├─ tavily_test.py       Tavily 接入离线测试 8 项
 │  ├─ multimodal_test.py   扫描 PDF/Office 内嵌图片/多图 parts 离线测试 16 项
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
@@ -190,7 +190,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 当前工作目录或项目目录内的文本，默认最多 30000 字。系统提示/技能目录都不直接写答案，也不会把技能全文一开始就塞进 context。
 再新增 `run_python(code, timeout?)`：在当前目录跑一小段真实 Python（默认 8 秒，最多 60 秒），可 import 项目里的 `dsh_crypto`；
 用来做自定义密码循环、候选验证、日期/单位/表格计算。结果截断到 5000 字，stderr 和 exit code 都回给模型。
-`tests/skills_test.py` 用 34 项检查了目录只含摘要、六份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
+`tests/skills_test.py` 用 36 项检查了目录只含摘要、六份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
 
 **12/25 晚实跑**：用新版通用提示+技能目录跑了 `/run_jvyclzsi3huhki643xejb3fhoz`（续跑，题号 `c-7DC955`，Hill）。
 从平台调试日志能看到模型先调用 `skill("hill-cipher")`、再 `read_file(.../references/hill-notes.md)`，之后才按笔记里的提示做
@@ -288,7 +288,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
 - `tests/crypto_test.py`：**39/39 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
-- `tests/skills_test.py`：**34/34 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
+- `tests/skills_test.py`：**36/36 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
 - `tests/tavily_test.py`：**8/8 通过**（offline mock，未用真实 Tavily key）：key 读取、请求形状、Tavily 摘要、key 不泄漏、401 错误清理、search_depth 设置。
 - `tests/multimodal_test.py`：**16/16 通过**：真实 PNG / Pillow 扫描式 PDF 的页面图 / 带 `word/media` 的 OOXML 内嵌图 / 多个 `image_url` part 与 notes 的组装。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。

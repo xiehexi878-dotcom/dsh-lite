@@ -821,6 +821,7 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
     nudges = 0
     hard_cap = max_rounds + 4
     final_mode = False
+    final_after_timeout = False
     final_nudge = ("好了，时间差不多了，先不查了。工具已停用，现在开始最终回答："
                    "直接按题目要求写答案，用题目那种语言，像平时回消息一样简短自然，"
                    "别套小标题和模板腔。就算没查全，也给一个最可能的具体答案。"
@@ -845,7 +846,8 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
         # For the 180s Debug Bench tasks, entering final mode only at 38s
         # left one more 18s tool-request call that timed out and killed the
         # whole task. Leave enough room for one real final-answer call.
-        force_final = (round_no >= max_rounds) or (remain < 50.0) or not tools_supported
+        force_final = ((round_no >= max_rounds) or (remain < 50.0)
+                       or not tools_supported or final_after_timeout)
         if force_final and not final_mode:
             final_mode = True
             # 收尾时既不带 tools，也要用一条明确的中文指令告诉模型停止查证。
@@ -854,7 +856,10 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             nudges += 1
             log("进入最终回答阶段：工具已停用，并追加了“停止搜索、直接作答”的指令")
         if force_final:
-            call_timeout = max(4.0, min(call_cap, remain - 3.5))
+            # Split the remaining time into multiple shorter tries. A single
+            # 90s final call can end in a gateway 503 with no time left to
+            # retry (observed in Debug Bench debug-A462EF).
+            call_timeout = max(4.0, min(45.0, remain - 3.5))
         else:
             # 要留出执行工具 + 把工具结果交回模型的时间
             call_timeout = max(4.0, min(call_cap, remain - 24.0))
@@ -878,9 +883,15 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             # timeout leaves enough time for a final answer. Do not kill the
             # task just because that optional call timed out: re-enter the
             # loop, where the remaining-time guard requests a final answer.
-            if (not force_final and remain > 12.0 and
-                    ("超时" in str(e) or "timed out" in str(e).lower() or "timeout" in str(e).lower())):
+            left_now = deadline - time.time()
+            is_timeout = ("超时" in str(e) or "timed out" in str(e).lower() or "timeout" in str(e).lower())
+            is_retryable_http = getattr(e, "status", None) in (408, 409, 425, 429, 500, 502, 503, 504)
+            if not force_final and left_now > 12.0 and is_timeout:
                 log("工具阶段模型请求超时，剩余 %.0fs；转入最终回答，不再调用工具" % (deadline - time.time()))
+                final_after_timeout = True
+                continue
+            if force_final and left_now > 8.0 and (is_timeout or is_retryable_http):
+                log("最终回答请求失败，剩余 %.0fs；再请求一次最终答案" % left_now)
                 continue
             raise
         content = reply.content or ""

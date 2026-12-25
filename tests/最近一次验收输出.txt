@@ -7,7 +7,7 @@ Python：3.13.13 / Windows 11
 - 技能 6 个（新增 multimodal-reading）；工具 10 个。
 - Token 优化：旧工具代码/网页结果压缩（保留最近2组和技能全文）；阈值16k降到8k、旧长结果头尾从2k降到1k；回放：c-39FFA9约23%，Debug首题首轮约12%、同题续跑约24%。
 - 多模态升级：扫描/少文字 PDF 取页图、docx/xlsx/pptx 内嵌图片取最多4张，转 image_url 给视觉模型；原图片通道保留。
-- 离线 15/15；密码学 39/39；技能与多语言/压缩 34/34；Tavily 离线 mock 8/8；多模态 16/16；代理 CA 预检见下。
+- 离线 15/15；密码学 39/39；技能与多语言/压缩 36/36；Tavily 离线 mock 8/8；多模态 16/16；代理 CA 预检见下。
 - 最新官方单轮仍为 crypto-39FFA9 Hill：0/1（标准23万元，答18.6万元，未重试）；本次多模态升级尚未在官方多模态题上实跑。
 - KV 前缀：system prompt 不再写当前时间（需要时间用 run_python），工具列表固定、技能目录按字母序稳定；时间/专用内容后置。
 - 合成数据集：classical_cipher_synth_v1.jsonl 59 条/13 类；verify_classical_dataset.py 59/59 通过。
