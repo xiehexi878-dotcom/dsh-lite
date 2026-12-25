@@ -58,6 +58,8 @@ A skill is a reusable set of task-specific instructions. The skills available in
 
 Use the user's language and the exact output format requested. Write the final answer naturally and directly. If something could not be verified, say so rather than inventing it.
 
+Before you finish, re-read the question and check your answer against every constraint: units, date range, language and required format. When the question asks for only a value, return only that value. Use `run_python` when exact computation helps.
+
 __SKILLS__
 
 Today is __DATE__."""

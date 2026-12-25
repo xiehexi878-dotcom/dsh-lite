@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""dsh-lite 的五个工具：web_search / web_fetch / calculate / count_list / write_file。
+"""dsh-lite 的工具：web_search / web_fetch / calculate / count_list / write_file /
+crypto / skill / read_file / run_python。
 
 搜索没有用任何收费 API，直接抓公开搜索页：先百度，失败就换 360。
 这里只解析标题、链接、摘要，它们都来自真实页面，不是我编的。
@@ -10,6 +11,7 @@ import math
 import operator
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -34,6 +36,51 @@ _SEARCH_CACHE = {}
 _FETCH_CACHE = {}
 _SEARCH_UA = dsh_http.USER_AGENT
 _LAST_BAIDU_AT = 0.0
+PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def run_python(code, timeout=8.0):
+    """Run a short Python snippet. This is the general fallback for custom
+    algorithms (cipher experiments, parsing, table arithmetic, brute force)."""
+    code = str(code or "").strip()
+    if not code:
+        return "code 不能为空。"
+    if len(code) > 20000:
+        return "代码太长了（最多 20000 字符），先精简一下。"
+    try:
+        limit = max(0.8, min(float(timeout), 20.0))
+    except Exception:
+        limit = 8.0
+    # Make the project's dsh_crypto / dsh_skills importable when useful,
+    # without changing the caller's process. Child inherits proxy/CA env.
+    boot = "import sys as _dsh_sys\n_dsh_sys.path.insert(0, %r)\n" % PROJECT_ROOT
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", "-c", boot + code],
+            cwd=os.getcwd(), env=env, input=b"",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=limit,
+        )
+        out = proc.stdout.decode("utf-8", "replace")
+        err = proc.stderr.decode("utf-8", "replace")
+        text = ""
+        if out:
+            text += out
+        if err:
+            text += ("\n[stderr]\n" if text else "[stderr]\n") + err
+        text = (text or "(没有输出)").strip()
+        if proc.returncode != 0:
+            text += "\n[exit code %d]" % proc.returncode
+        return text[:5000] + ("\n…（输出已截断）" if len(text) > 5000 else "")
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        err = (e.stderr or b"").decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        return ("Python 超时（%.1fs）。\n%s%s\n可以缩短循环或减小搜索范围。"
+                % (limit, out[:1000], err[:1000]))
+    except Exception as e:
+        return "run_python 失败：%s: %s" % (type(e).__name__, str(e)[:200])
 
 
 # ---------------------------------------------------------------------------
@@ -665,12 +712,14 @@ def run_tool(name, args, timeout=None, write_handler=None):
             return dsh_skills.render_skill(str(a.get("name", "")))
         if name == "read_file":
             return dsh_skills.read_text_file(str(a.get("path", "")))
+        if name == "run_python":
+            return run_python(a.get("code", ""), timeout=timeout or 8.0)
         if name == "write_file":
             if write_handler is None:
                 return "write_file 失败：当前上下文不能写文件。"
             return write_handler(a.get("path", ""), a.get("content", ""),
                                  a.get("description", ""))
-        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、write_file、crypto、skill、read_file。" % name
+        return "未知工具：%s。可用工具：web_search、web_fetch、calculate、count_list、write_file、crypto、skill、read_file、run_python。" % name
     except Exception as e:
         return "工具 %s 运行出错：%s: %s" % (name, type(e).__name__, str(e)[:250])
 
@@ -801,6 +850,23 @@ TOOLS = [
                     "path": {"type": "string", "description": "Absolute path, or a path relative to the current directory"}
                 },
                 "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_python",
+            "description": "在当前目录运行一小段 Python 代码，返回 stdout/stderr（默认最多 8 秒）。"
+                           "用于自定义密码算法、穷举、解析数据、复杂计算或验证中间结果；"
+                           "可 import 项目里的 dsh_crypto。模型/网页/文件工具仍然优先用于查资料和读网页。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {"type": "string", "description": "完整可执行的 Python 代码，最后用 print 输出关键结果"},
+                    "timeout": {"type": "integer", "description": "可选运行秒数，1-20，默认 8"}
+                },
+                "required": ["code"],
             },
         },
     },

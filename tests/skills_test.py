@@ -58,6 +58,10 @@ check("run_tool read_file", "Known-plaintext attack" in dsh_tools.run_tool("read
 prompt = dsh_lite.build_system_prompt()
 check("system prompt is generic+catalog", "You are an AI agent powered by DeepSeek Harness." in prompt and "<available_skills>" in prompt and "## Workflow" not in prompt)
 check("no template placeholder left", "__SKILLS__" not in prompt and "__DATE__" not in prompt)
+check("run_python basic", "42" in dsh_tools.run_tool("run_python", {"code": "print(6*7)"}))
+check("run_python sees project modules", "khoor" in dsh_tools.run_tool("run_python", {"code": "import dsh_crypto as c; print(c._rot_alpha('hello',3))"}))
+check("run_python reports stderr", "ValueError" in dsh_tools.run_tool("run_python", {"code": "raise ValueError('boom')"}))
+check("run_python timeout", "超时" in dsh_tools.run_python("import time; time.sleep(2)", timeout=0.5))
 
 print("---- 通过 %d，失败 %d ----" % (passed, failed))
 sys.exit(1 if failed else 0)
