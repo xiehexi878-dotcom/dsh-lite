@@ -8,7 +8,7 @@ Python：3.13.13 / Windows 11
 - web_search：配置 TAVILY_API_KEY 时先试 Tavily（官方 /search，Bearer 头，advanced+answer），失败/无 key 自动回退百度/360。
 - run_code 支持 Python、PowerShell、Java、JavaScript、C# 等；本机这些已实测返回 42。
 - 离线 15/15；密码学 37/37；技能与多语言 28/28；Tavily 离线 mock 8/8；代理 CA 预检见下。
-- 本机未找到真实 Tavily key；Tavily 真实请求尚未验证。官方跑分未再新增。
+- 本机未找到真实 Tavily key；Tavily 真实请求尚未验证。官方跑分最新单轮：run_5he5bgkosow42ior4py44cnss6 / crypto-39FFA9，0/1（标准23万元，答18.6万元）。
 
 ================ [离线协议测试] python tests/run_tests.py --offline ================
 dsh-lite 本地验收  root=D:\runner\dsh-lite
