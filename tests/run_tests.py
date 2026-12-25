@@ -512,8 +512,8 @@ def test_empty_then_final(state, server):
     return "空正文没有写进轨迹，提醒一次后拿到答案"
 
 
-def test_force_final_drops_tools_with_instruction(state, server):
-    """收尾要真正停掉工具（不带 tools），并追加明确的“直接作答”指令。"""
+def test_round_limit_reminds_and_keeps_tools(state, server):
+    """到建议轮数只注入上下文提醒，工具仍由模型决定用不用。"""
     prompt = "先算 6*7，再直接给答案。"
 
     def respond(i, body):
@@ -522,12 +522,12 @@ def test_force_final_drops_tools_with_instruction(state, server):
             assert body.get("tool_choice") == "auto", body.get("tool_choice")
             return resp_tool([tc("call_calc", "calculate", {"expression": "6*7"})])
         if i == 1:
-            assert not body.get("tools"), "收尾轮应该不带 tools，实际还有 %r" % tool_names(body)
-            assert not body.get("tool_choice"), "没有 tools 时不该带 tool_choice"
+            check_tools(body)
+            assert body.get("tool_choice") == "auto", "不该替模型撤掉工具选择"
             last = body["messages"][-1]
-            assert last.get("role") == "user" and "最终回答" in last.get("content", ""), \
-                "收尾轮缺少“停止搜索、直接作答”的指令: %r" % (last,)
-            assert "工具已停用" in last.get("content", "")
+            assert last.get("role") == "user" and "运行时提示" in last.get("content", ""), \
+                "缺少上下文时间/轮数提醒: %r" % (last,)
+            assert "工具仍然可用" in last.get("content", "")
             tms = tool_messages(body)
             assert len(tms) == 1 and "42" in tms[0]["content"]
             return resp_final("42")
@@ -538,7 +538,7 @@ def test_force_final_drops_tools_with_instruction(state, server):
     roles = [x["role"] for x in r["recs"]]
     assert roles == ["system", "user", "assistant", "tool", "assistant"], roles
     shutil.rmtree(r["cwd"], ignore_errors=True)
-    return "收尾轮不再带 tools，并追加中文“停止搜索直接作答”指令，模型返回正常正文"
+    return "到达建议轮数后只注入上下文提醒，工具仍可用，模型自行返回最终答案"
 
 
 DSML_CALC = (
@@ -597,59 +597,60 @@ def test_dsml_normal_phase_executes(state, server):
     return "正常阶段把单/双竖线 DSML 文本解析回 tool_call 并真的执行"
 
 
-def test_forced_final_ignores_dsml(state, server):
-    """收尾阶段模型仍吐 DSML：不再执行它，也不当答案；追加催促直到拿到正常正文。"""
+def test_round_reminder_still_executes_dsml(state, server):
+    """提醒之后模型仍决定调工具：DSML 仍会被解析并真的执行。"""
     prompt = "请直接回答：6*7 等于几？"
 
     def respond(i, body):
         if i == 0:
-            assert not body.get("tools"), "DSH_MAX_ROUNDS=1 时第一轮就应进入无工具收尾"
-            assert "最终回答" in body["messages"][-1].get("content", "")
+            check_tools(body)
             return resp_content(DSML_CALC)
         if i == 1:
-            assert not body.get("tools")
-            assert len(tool_messages(body)) == 0, "收尾阶段不应执行 DSML 里的 calculate"
+            check_tools(body)
+            tms = tool_messages(body)
+            assert len(tms) == 1 and "42" in tms[0]["content"], "提醒后仍应按模型决定执行工具"
             assert body["messages"][-1].get("role") == "user"
-            assert "不要调用工具" in body["messages"][-1].get("content", "")
+            assert "运行时提示" in body["messages"][-1].get("content", "")
             return resp_final("42")
         raise AssertionError("多了一次请求")
 
-    r = run_agent(state, prompt, respond, extra_env={"DSH_MAX_ROUNDS": "1"})
+    r = run_agent(state, prompt, respond, extra_env={"DSH_MAX_ROUNDS": "2"})
     assert r["obj"]["answer"] == "42"
     roles = [x["role"] for x in r["recs"]]
-    assert roles == ["system", "user", "assistant"], roles
+    assert roles == ["system", "user", "assistant", "tool", "assistant"], roles
     for m in r["recs"]:
         if m["role"] != "system":
             assert "DSML" not in json.dumps(m, ensure_ascii=False)
     shutil.rmtree(r["cwd"], ignore_errors=True)
-    return "收尾阶段忽略 DSML、不执行、不提交；再催一次后拿到正常“42”"
+    return "轮数提醒只进上下文，不阻止模型决定继续用 DSML 工具；执行后拿到最终答案"
 
 
-def test_forced_final_cancels_standard_tool_calls(state, server):
-    """收尾阶段若模型返回标准 tool_calls，也要回“取消”的 tool 消息闭合，不能留悬空调用。"""
+def test_round_reminder_does_not_cancel_tool_calls(state, server):
+    """提醒之后模型仍选中写文件工具，就必须执行，不能替它取消。"""
     prompt = "请直接回答：6*7 等于几？"
 
     def respond(i, body):
         if i == 0:
-            assert not body.get("tools")
+            check_tools(body)
+            assert any("运行时提示" in str(m.get("content", "")) for m in body["messages"])
             return resp_tool([tc("late_write", "write_file",
                                  {"path": "answer.txt", "content": "42", "description": "x"})])
         if i == 1:
-            assert not body.get("tools")
+            check_tools(body)
             tms = tool_messages(body)
-            assert len(tms) == 1 and "取消" in tms[0]["content"], tms
+            assert len(tms) == 1 and "已写入" in tms[0]["content"] and "取消" not in tms[0]["content"], tms
             return resp_final("42")
         raise AssertionError("多了一次请求")
 
     r = run_agent(state, prompt, respond, extra_env={"DSH_MAX_ROUNDS": "1"})
     assert r["obj"]["answer"] == "42"
-    assert r["obj"]["outputs"] == [], "收尾阶段被取消的 write_file 不应真的写文件"
+    assert any(o.get("path") == "answer.txt" for o in r["obj"]["outputs"]), "模型决定的写文件应真的执行"
     roles = [x["role"] for x in r["recs"]]
     assert roles == ["system", "user", "assistant", "tool", "assistant"], roles
     tool_rec = [x for x in r["recs"] if x["role"] == "tool"][0]
-    assert tool_rec["name"] == "write_file" and "取消" in tool_rec["result"]
+    assert tool_rec["name"] == "write_file" and "已写入" in tool_rec["result"]
     shutil.rmtree(r["cwd"], ignore_errors=True)
-    return "收尾阶段标准 tool_calls 也被闭合为“已取消”，无悬空调用、不产生副作用"
+    return "提醒后模型仍调用的 write_file 被照常执行并写入产物，不再取消"
 
 
 def test_prompt_exact_and_unicode(state, server):
@@ -761,10 +762,10 @@ ALL_TESTS = [
     ("unsupported_tools_fallback", test_unsupported_tools_fallback, False),
     ("gateway_500_fails_cleanly", test_gateway_500_fails_cleanly, False),
     ("empty_then_final", test_empty_then_final, False),
-    ("force_final_drops_tools_with_instruction", test_force_final_drops_tools_with_instruction, False),
+    ("round_limit_reminds_and_keeps_tools", test_round_limit_reminds_and_keeps_tools, False),
     ("dsml_normal_phase_executes", test_dsml_normal_phase_executes, False),
-    ("forced_final_ignores_dsml", test_forced_final_ignores_dsml, False),
-    ("forced_final_cancels_standard_tool_calls", test_forced_final_cancels_standard_tool_calls, False),
+    ("round_reminder_still_executes_dsml", test_round_reminder_still_executes_dsml, False),
+    ("round_reminder_does_not_cancel_tool_calls", test_round_reminder_does_not_cancel_tool_calls, False),
     ("prompt_exact_and_unicode", test_prompt_exact_and_unicode, False),
     ("real_web_search_flow", test_real_web_search_flow, True),
     ("usage_error", test_usage_error, False),

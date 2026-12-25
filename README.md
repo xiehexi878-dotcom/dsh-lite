@@ -249,9 +249,12 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
   - 非 `skill`/`read_file` 长结果保留头尾共约 1,000 字符，并在结果里注明“需要可重试工具”；
   - `skill` / `read_file` 的技能说明不压，避免丢失解题方法；消息顺序、tool_call ID、role 配对保持不变；
 - **原始 trace 不改**，仍保存完整参数和结果，便于复盘；只压模型下一轮收到的 in-memory 上下文。
-- **Tool-call 防循环闸门**：`DSH_MAX_TOOL_CALLS` 默认 12；达到后强制下一轮最终回答，不再允许工具。
-  `web-research` 也规定最多 3 次真正不同的查询改写；近似重复查询没有新信息，应停止搜索。最终回答每次最多 45 秒，
-  超时或 5xx 且还有 >8 秒时会重试最终回答，不会无限循环，也不会一次耗尽全部预算。
+- **Tool-call 防循环提示**：`DSH_MAX_TOOL_CALLS` 默认 12；达到后只在消息里提醒模型“工具调用数较多”，工具仍然可用；
+  是否收尾由模型决定。`web-research` 也告知最多 3 次真正不同的查询改写；这是技能建议，不是强制中断。
+- **19:36 按老师解释移除强制断流**：过去 `force_final` / `cancel tool_calls` / 45 秒强行切断 / 无答案保底都会在 LLM
+  还没结束时由程序替代它做决定，导致 usage 丢失和平台 409。现在去掉这些打断：时间/轮数/调用数只作为普通 user message
+  注入；模型要工具就执行；不再强制去掉 tools；模型在 `ModelClient.chat` 中可自然完成（`DSH_LLM_TIMEOUT` 默认 3600 秒，
+  仅当网络明确超时才把异常写回上下文让模型决定；不会按 `DSH_BUDGET` 提前切断一次在途 LLM 请求）。
 - 收紧到 8k/1000 后，用真实 trace 的字符量回放：`c-39FFA9` 约降 **23%**；被平台 409 拒收的 Debug 首题首轮约降 **12%**、同一题续跑 trace 约降 **24%**。
   这是字符级估算，不是平台 Token 实测；下一次官方跑分才能看实际值与正确率的影响。
 
@@ -294,7 +297,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 - `tests/skills_test.py`：**36/36 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
 - `tests/tavily_test.py`：**8/8 通过**（offline mock，未用真实 Tavily key）：key 读取、请求形状、Tavily 摘要、key 不泄漏、401 错误清理、search_depth 设置。
 - `tests/multimodal_test.py`：**16/16 通过**：真实 PNG / Pillow 扫描式 PDF 的页面图 / 带 `word/media` 的 OOXML 内嵌图 / 多个 `image_url` part 与 notes 的组装。
-- 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
+- 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、到建议轮数只注入上下文提醒、工具仍可用、正常阶段 DSML 文本解析成工具执行、轮数提醒后 DSML 仍被执行、轮数提醒后标准 tool_calls 不被取消、真的执行、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
 详细逐项输出在 [`tests/最近一次验收输出.txt`](tests/最近一次验收输出.txt)。
 

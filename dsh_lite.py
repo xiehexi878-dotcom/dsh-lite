@@ -499,8 +499,10 @@ class ModelClient(object):
                 payload["tool_choice"] = tool_choice
 
         last_err = None
-        # 本轮模型调用的总时限（包括失败重试），不能把整道题的时间耗在一次调用上。
-        call_deadline = min(self.deadline - 1.5, time.time() + float(timeout))
+        # This timeout is only a very large network safety valve supplied by
+        # the caller. Never cut an in-flight completion at the task deadline:
+        # doing so loses its usage accounting and caused platform 409s.
+        call_deadline = time.time() + float(timeout)
         for attempt in range(max_attempts):
             remain = call_deadline - time.time()
             if remain < 1.5:
@@ -815,120 +817,68 @@ def compact_tool_history(messages, threshold=8000, keep_recent=2,
     return max(0, before - after)
 
 
-def fast_final_messages(messages, per_result=500):
-    """A short-context last resort for a final answer after model timeouts."""
-    if len(messages) < 2:
-        return messages
-    notes = []
-    for m in messages[2:]:
-        if m.get("role") != "tool":
-            continue
-        text = str(m.get("content") or "").strip()
-        if text:
-            notes.append("[tool: %s] %s" % (m.get("name") or "tool", text[:per_result]))
-    digest = "\n".join(notes)[-12000:]
-    tail = {"role": "user", "content":
-            "时间不够了，已停止调用工具。下面是此前工具结果的压缩摘要；请只依据原题与摘要直接写最终答案，"
-            "只输出答案，不要再调用工具，不要解释。\n\n" + (digest or "（没有可用工具摘要）")}
-    return [messages[0], messages[1], tail]
-
-
 def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log):
     tools_supported = True
     round_no = 0
-    nudges = 0
-    hard_cap = max_rounds + 4
-    final_mode = False
-    final_after_timeout = False
-    fast_context_used = False
     tool_calls_used = 0
-    final_nudge = ("好了，时间差不多了，先不查了。工具已停用，现在开始最终回答："
-                   "直接按题目要求写答案，用题目那种语言，像平时回消息一样简短自然，"
-                   "别套小标题和模板腔。就算没查全，也给一个最可能的具体答案。"
-                   "别再调用工具，也别把工具调用那些标记写出来。")
-    # 普通榜单是 150 秒预算，模型一般十几秒就回来了。Crypto Bench 单题
-    # 900 秒，我们用 DSH_BUDGET 放宽到 600 秒时，模型遇到难密文会想更久；
-    # 这时每次请求给到 120 秒，不然刚把 25 秒 socket 问题修好又被 65 秒掐掉。
+    last_notice = ""
     budget_total = deadline - START_WALL
-    call_cap = 120.0 if budget_total >= 300.0 else 65.0
-    # Tool phase budget. Earlier this was hard-coded to 22s, so a model that
-    # explicitly requested run_python(timeout=40) was killed at 20s. That
-    # cut off useful solver/timeout output. Keep room for the final answer.
+    time_notice_level = min(60.0, max(20.0, budget_total * 0.4))
     tool_budget = _float_env("DSH_TOOL_BUDGET", 60.0, 5.0, 180.0)
     compact_chars = _int_env("DSH_COMPACT_CHARS", 8000, 4000, 500000)
     max_tool_calls = _int_env("DSH_MAX_TOOL_CALLS", 12, 1, 50)
+    # A very large network safety limit, not a decision deadline. The LLM, not
+    # this loop, decides whether to keep using tools or answer. The platform's
+    # own time limit may end the process; never kill an in-flight request here
+    # because that loses usage accounting and caused the 409 settlement errors.
+    llm_timeout = _float_env("DSH_LLM_TIMEOUT", 3600.0, 30.0, 86400.0)
+    safety_rounds = _int_env("DSH_SAFETY_ROUNDS", 200, 20, 100000)
     while True:
         round_no += 1
-        if round_no > hard_cap:
-            raise AgentError("模型调用轮数超过上限（%d），仍未得到最终回答" % hard_cap)
+        if round_no > safety_rounds:
+            raise AgentError("模型连续 %d 轮没有给最终回答（安全保护阀，不是时间强制）" % safety_rounds)
         remain = deadline - time.time()
-        if remain < 5.0:
-            raise AgentError("时间不够了（剩余 %.1f 秒），还没拿到最终答案" % remain)
-        # For the 180s Debug Bench tasks, entering final mode only at 38s
-        # left one more 18s tool-request call that timed out and killed the
-        # whole task. Leave enough room for one real final-answer call.
-        force_final = ((round_no >= max_rounds) or (remain < 50.0)
-                       or not tools_supported or final_after_timeout)
-        if force_final and not final_mode:
-            final_mode = True
-            # 收尾时既不带 tools，也要用一条明确的中文指令告诉模型停止查证。
-            # 之前只给 tool_choice="none"（仍带 tools）模型照样吐 DSML 工具标记。
-            messages.append({"role": "user", "content": final_nudge})
-            nudges += 1
-            log("进入最终回答阶段：工具已停用，并追加了“停止搜索、直接作答”的指令")
-        if force_final:
-            # Split the remaining time into multiple shorter tries. A single
-            # 90s final call can end in a gateway 503 with no time left to
-            # retry (observed in Debug Bench debug-A462EF).
-            call_timeout = max(4.0, min(45.0, remain - 3.5))
-        else:
-            # 要留出执行工具 + 把工具结果交回模型的时间
-            call_timeout = max(4.0, min(call_cap, remain - 24.0))
-        log("第 %d 轮：请求模型（%s，本次最多等 %.0fs，剩余 %.0fs）" % (
-            round_no, "只要最终答案" if force_final else "允许调用工具", call_timeout, remain))
-        tools_for_call = dsh_tools.TOOLS if (tools_supported and not force_final) else None
-        tool_choice = None
-        if tools_for_call:
-            tool_choice = "auto"
+        reasons = []
+        if round_no >= max_rounds:
+            reasons.append("已达到建议轮数")
+        if remain <= time_notice_level:
+            reasons.append("剩余预算较少")
+        if tool_calls_used >= max_tool_calls:
+            reasons.append("工具调用数较多")
+        reason_key = "|".join(reasons)
+        if reasons and reason_key != last_notice:
+            last_notice = reason_key
+            note = ("【运行时提示，供你决策，不是强制命令】已达到建议轮数 %d，或剩余预算约 %.0f 秒"
+                    "（本题预算约 %.0f 秒）；当前已进行 %d 轮、%d 次工具调用。"
+                    "工具仍然可用，是否停止搜索和给出最终答案由你决定。"
+                    "如果继续，请控制规模并尽快收尾——平台可能按单题时限结束进程。"
+                    % (max_rounds, max(0.0, remain), budget_total, round_no, tool_calls_used))
+            messages.append({"role": "user", "content": note})
+            log("已把时间/轮数提醒作为上下文注入：%s" % reason_key)
+        log("第 %d 轮：请求模型（工具可用，等待上限 %.0fs 仅作网络保护；剩余预算 %.0fs）" % (
+            round_no, llm_timeout, remain))
+        tools_for_call = dsh_tools.TOOLS if tools_supported else None
+        tool_choice = "auto" if tools_for_call else None
         try:
             reply = model.chat(messages, tools=tools_for_call, tool_choice=tool_choice,
-                               timeout=call_timeout)
+                               timeout=llm_timeout)
         except ModelError as e:
-            # 有些网关/模型就是不支持 tools。别直接死掉，退回纯文本回答。
+            # Some gateways do not accept tools at all.
             if (e.status == 400 and tools_for_call and
                     any(w in (e.body or "").lower() for w in ("tool", "function", "unsupported", "不支持"))):
                 log("网关似乎不支持 tools（%s），改用纯文本模式继续" % str(e)[:120])
                 tools_supported = False
                 continue
-            # The 180s tasks can have a short last tool-enabled call whose
-            # timeout leaves enough time for a final answer. Do not kill the
-            # task just because that optional call timed out: re-enter the
-            # loop, where the remaining-time guard requests a final answer.
-            left_now = deadline - time.time()
             is_timeout = ("超时" in str(e) or "timed out" in str(e).lower() or "timeout" in str(e).lower())
-            is_retryable_http = getattr(e, "status", None) in (408, 409, 425, 429, 500, 502, 503, 504)
-            if not force_final and left_now > 12.0 and is_timeout:
-                log("工具阶段模型请求超时，剩余 %.0fs；转入最终回答，不再调用工具" % (deadline - time.time()))
-                final_after_timeout = True
+            if is_timeout:
+                # An external timeout is information for the LLM, not a reason
+                # for us to decide that its work is over.
+                messages.append({"role": "user", "content":
+                                 "【外部异常提示】上一轮模型请求在 %.0f 秒内没有正常返回，可能缺少这次请求的 usage。"
+                                 "这不是你的回答。请根据当前上下文自行决定：继续调用必要工具，或直接给出最终答案。"
+                                 "不要重复无意义的查询。" % llm_timeout})
+                log("模型请求超时；把异常作为上下文交给模型继续决定")
                 continue
-            if force_final and left_now > 8.0 and (is_timeout or is_retryable_http):
-                if not fast_context_used:
-                    try:
-                        messages[:] = fast_final_messages(messages)
-                        fast_context_used = True
-                        log("最终回答超时；已把工具证据压成短摘要，再请求一次最终答案")
-                    except Exception as ce:
-                        log("压缩最终回答上下文失败：%s" % str(ce)[:100])
-                log("最终回答请求失败，剩余 %.0fs；再请求一次最终答案" % left_now)
-                continue
-            if force_final or (not force_final and left_now <= 12.0):
-                # Last-resort submission so one unusually slow question does
-                # not abort the remaining questions of this round. This is
-                # deliberately conservative: no fabricated precise answer.
-                fallback = "暂时无法确定答案。"
-                trace.add("assistant", content=fallback, turn=1)
-                log("最终回答没有及时返回（剩余 %.0fs），提交保守答案以使本题继续流转" % max(0.0, left_now))
-                return fallback
             raise
         content = reply.content or ""
         calls = list(reply.tool_calls or [])
@@ -937,14 +887,9 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             parsed = _parse_dsml_calls(content)
             if parsed:
                 content_for_trace = ""
-                if force_final:
-                    # 最终回答阶段禁止再调工具：不执行 DSML 调用，也不把标记当答案，
-                    # 只把它视为一次失败的“要答案”尝试，下一步继续催它直接作答。
-                    log("最终阶段模型仍输出 DSML 工具文本，已忽略（不执行、不当答案）")
-                else:
-                    log("模型把工具调用写成了 DSML 文本，已解析 %d 个并继续真的执行" % len(parsed))
-                    calls = parsed
-                    reply.assistant_message = _assistant_message_from_calls(parsed, "")
+                log("模型把工具调用写成了 DSML 文本，已解析 %d 个并继续真的执行" % len(parsed))
+                calls = parsed
+                reply.assistant_message = _assistant_message_from_calls(parsed, "")
             else:
                 log("模型返回了无法解析的 DSML 文本，不把它当最终答案")
                 content_for_trace = ""
@@ -952,19 +897,19 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             len(content_for_trace), len(calls),
             ("，finish=" + reply.finish_reason) if reply.finish_reason else ""))
 
-        # 不管是不是“收尾轮”，只要模型要工具，就必须真的执行并把结果回给它；
-        # 否则平台轨迹会出现“未收到工具结果”。
-        if calls and tools_supported and not force_final:
+        # The model decides which tools to call. Never drop, cancel, or replace
+        # those calls because a local timer or round counter ran out.
+        if calls and tools_supported:
             trace.add("assistant", content=content_for_trace, turn=1)
             messages.append(reply.assistant_message)
-            phase_deadline = min(time.time() + tool_budget, deadline - 20.0)
+            phase_deadline = time.time() + tool_budget
             for i, tc in enumerate(calls):
                 tool_calls_used += 1
                 start = time.time()
                 left = phase_deadline - start
                 if left < 1.2:
-                    result = ("工具没有执行：本轮留给工具的时间不够了。请根据已经拿到的信息作答，"
-                              "不要再调用工具。")
+                    result = ("这一轮工具执行预算已经用完，这个工具没有执行。"
+                              "请根据已有信息自行决定是否直接给最终答案。")
                 else:
                     log("  -> %s(%s)" % (tc.name, _short_args(tc.arguments)))
                     dsh_http.debug_log("TOOL start %s %s" % (tc.name, _short_args(tc.arguments)[:500]))
@@ -984,39 +929,19 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
             saved = compact_tool_history(messages, threshold=compact_chars)
             if saved:
                 log("旧工具历史已压缩：上下文少约 %d 字符（阈值 %d）" % (saved, compact_chars))
-            if tool_calls_used >= max_tool_calls:
-                final_after_timeout = True
-                log("工具调用达到上限（%d），不再调用工具，下一轮直接给最终答案" % max_tool_calls)
             continue
 
-        if calls and tools_supported and force_final:
-            # 收尾阶段模型还是返回了标准 tool_calls：不能直接丢掉（否则平台轨迹会
-            # 显示未收到工具结果）。回一条“已取消”的 tool 消息闭合调用，不再搜索。
-            trace.add("assistant", content=content_for_trace, turn=1)
-            messages.append(reply.assistant_message)
-            for tc in calls:
-                ts_ms = int(time.time() * 1000)
-                result = "工具调用已取消：当前已进入最终回答阶段，不能再调用工具。请直接给出最终答案。"
-                trace.add("tool", turn=1, name=tc.name or "(未命名工具)",
-                          arguments=tc.arguments, result=result,
-                          start_ms=ts_ms, end_ms=ts_ms)
-                messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
-            log("最终阶段模型仍要调 %d 个工具，已回“取消”并继续要最终答案" % len(calls))
-            continue
-
-        # 只有“不是 DSML 标记、非空”的正文才算最终回答。
+        # Only a non-empty ordinary assistant message is a final answer.
         if content_for_trace.strip() and not _looks_like_dsml(content_for_trace):
             trace.add("assistant", content=content_for_trace, turn=1)
             return content_for_trace.strip()
 
-        log("模型返回空正文或工具标记文本（finish=%s），提醒它直接给答案" % (reply.finish_reason or "?"))
-        if remain > 9.0 and nudges < 5:
-            messages.append({"role": "user",
-                             "content": "不要调用工具了，直接根据手上已有的资料把最终答案写出来。"})
-            nudges += 1
-            continue
-        raise AgentError("模型没有给出正常最终回答（空正文或工具标记文本）")
-
+        log("模型返回空正文或不可解析的工具标记（finish=%s），提醒它自行决定下一步" %
+            (reply.finish_reason or "?"))
+        messages.append({"role": "user", "content":
+                         "上一条回复没有正文或可执行的工具调用。请根据题目要求自行决定："
+                         "直接给出最终答案，或明确调用必要工具（请只输出一条完整回复）。"})
+        continue
 
 def _short_args(args):
     try:
