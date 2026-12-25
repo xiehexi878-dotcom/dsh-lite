@@ -1,6 +1,6 @@
 # run_code language examples
 
-`run_code(code, language)` runs the source in the current workspace. Default timeout is 8 seconds (up to 20).
+`run_code(code, language)` runs the source in the current workspace. Default timeout is 8 seconds (up to 60).
 Unavailable runtimes are reported with an available-language list.
 
 | language | entry point / output | notes |

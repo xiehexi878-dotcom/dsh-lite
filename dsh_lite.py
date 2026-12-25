@@ -761,6 +761,10 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
     # 这时每次请求给到 120 秒，不然刚把 25 秒 socket 问题修好又被 65 秒掐掉。
     budget_total = deadline - START_WALL
     call_cap = 120.0 if budget_total >= 300.0 else 65.0
+    # Tool phase budget. Earlier this was hard-coded to 22s, so a model that
+    # explicitly requested run_python(timeout=40) was killed at 20s. That
+    # cut off useful solver/timeout output. Keep room for the final answer.
+    tool_budget = _float_env("DSH_TOOL_BUDGET", 60.0, 5.0, 180.0)
     while True:
         round_no += 1
         if round_no > hard_cap:
@@ -825,7 +829,7 @@ def conversation_loop(model, messages, trace, outputs, deadline, max_rounds, log
         if calls and tools_supported and not force_final:
             trace.add("assistant", content=content_for_trace, turn=1)
             messages.append(reply.assistant_message)
-            phase_deadline = min(time.time() + 22.0, deadline - 20.0)
+            phase_deadline = min(time.time() + tool_budget, deadline - 20.0)
             for i, tc in enumerate(calls):
                 start = time.time()
                 left = phase_deadline - start

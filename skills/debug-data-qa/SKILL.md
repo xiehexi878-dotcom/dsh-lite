@@ -14,6 +14,14 @@ description: 处理年报、报表、台账、清单、找数字错误或前后�
 5. Sanity-check units (millions, 万元), signs, rounding, and whether a figure belongs to the report year or the comparative previous year column.
 6. If pages are blocked, use site search results or alternative mirrors; do not substitute a guessed number for missing evidence. Return the requested format only (e.g. an integer) when the question demands that.
 
+## Counting a website list (trace-backed)
+
+In a real WebSearch trace, the page was "本科生通知" but the list mixed original notices with many "【转发】" notices from other schools; the agent copied every date and returned 32 while the official answer was 16. I could not tell from the trace alone which inclusion rule the judge used, so do not silently guess it:
+
+- First read the question's exact qualifier (e.g. "学院发布" vs "本科生通知") and the site's own category labels/definition. Check whether "转发" items, "公示" items, or items about other units should count. If the wording is ambiguous, report the rule you used or avoid claiming a false exact count.
+- Count unique article links/titles, not just raw date strings. Use the article's publication date field, not a date in an unrelated footer/nav. A list date and a date encoded in the article URL can differ by a few days (seen in this trace); state which date field you used.
+- Before finalizing, compare against any official site filter/search or a second independent count. If the numbers disagree, re-check the inclusion rule before trusting `count_list`.
+
 ## Reference
 
 - `references/checklist.md` — short checklist for report comparisons.

@@ -62,6 +62,7 @@ check("run_python basic", "42" in dsh_tools.run_tool("run_python", {"code": "pri
 check("run_python sees project modules", "khoor" in dsh_tools.run_tool("run_python", {"code": "import dsh_crypto as c; print(c._rot_alpha('hello',3))"}))
 check("run_python reports stderr", "ValueError" in dsh_tools.run_tool("run_python", {"code": "raise ValueError('boom')"}))
 check("run_python timeout", "超时" in dsh_tools.run_python("import time; time.sleep(2)", timeout=0.5))
+check("run_python respects requested 40s budget", dsh_tools._code_budget({"timeout": 40}, 65.0) >= 39.0)
 langs = dsh_tools.available_code_languages()
 check("run_code language list", {"python", "powershell", "java", "javascript", "csharp"} <= set(langs), str(langs))
 check("run_code python delegate", "42" in dsh_tools.run_tool("run_code", {"code": "print(6*7)", "language": "python"}))

@@ -6,7 +6,7 @@ description: 需要实际试算、写小程序验证密码算法、穷举候选�
 # Python computation
 
 Use `run_python(code, timeout?)` for Python when a result needs real computation rather than mental arithmetic.
-It runs a self-contained Python snippet in the current workspace and prints stdout/stderr; default limit is 8 seconds (max 20).
+It runs a self-contained Python snippet in the current workspace and prints stdout/stderr; default limit is 8 seconds (max 60).
 For other languages use `run_code(code, language, timeout?)`: PowerShell, Java, JavaScript, C#, and also
 Ruby/Perl/PHP/Go/Rust/batch if they are installed. Ask for an unsupported language and the tool replies with the available list.
 
@@ -22,7 +22,7 @@ Ruby/Perl/PHP/Go/Rust/batch if they are installed. Ask for an unsupported langua
 - Put your whole snippet in `code`; end with `print(...)` (or `Write-Output` / `System.out.println` / `WScript.Echo` / `Console.WriteLine`) for the result you need. The runner has no display and no notebook state between calls.
 - Keep output short (a few lines). Avoid printing huge arrays; print the best candidates and counts.
 - The project directory is added to `sys.path`; you can `import dsh_crypto as c` to reuse its decoders. Use `crypto` normally for standard methods; use Python for custom combinations/loops.
-- Time limit: default 8 s, or pass a larger `timeout` up to 20 when brute force needs it. If it times out, reduce the loop or try a narrower hypothesis.
+- Time limit: default 8 s, or pass a larger `timeout` up to 60 when brute force or a solver needs it. If it times out, reduce the loop or try a narrower hypothesis. Output is unbuffered, so progress printed before a timeout is returned.
 - A different language can be faster or more natural for the same brute force (e.g. Java loops, PowerShell for Windows data, JavaScript for a quick numeric check). Do not waste time if a language is not installed; `run_code` tells you what is available.
 - Errors and stderr are returned to you. Read the message, fix the code, and retry once rather than guessing.
 

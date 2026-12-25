@@ -78,6 +78,7 @@ SAMPLE_HILL_B64 = base64.b64encode(SAMPLE_HILL_CIPHER).decode()
 SAMPLE_HILL_KEY = ";".join(",".join(map(str, row)) for row in SAMPLE_HILL_K)
 check("hill direct", c.crypto(SAMPLE_HILL_B64, "hill", key=SAMPLE_HILL_KEY), "白杨站转来的行李包裹")
 check("hill known phrase", c.crypto(SAMPLE_HILL_B64, "hill", key="白杨站转来的行李包裹"), "白杨站转来的行李包裹")
+check("hill phrase with block hint", c.crypto(SAMPLE_HILL_B64, "hill", key="白杨站转来的行李包裹", shift=4), "白杨站转来的行李包裹")
 
 # 自动：应给出候选；能直接识别出来的，正确明文应排在前面
 check("auto caesar top", c.crypto("KHOOR ZRUOG", "auto"), "输入 -> caesar(-3)\n  HELLO WORLD")

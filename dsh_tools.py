@@ -50,7 +50,7 @@ def run_python(code, timeout=8.0):
     if len(code) > 20000:
         return "代码太长了（最多 20000 字符），先精简一下。"
     try:
-        limit = max(0.8, min(float(timeout), 20.0))
+        limit = max(0.8, min(float(timeout), 60.0))
     except Exception:
         limit = 8.0
     # Make the project's dsh_crypto / dsh_skills importable when useful,
@@ -61,7 +61,7 @@ def run_python(code, timeout=8.0):
     env["PYTHONUTF8"] = "1"
     try:
         proc = subprocess.run(
-            [sys.executable, "-X", "utf8", "-c", boot + code],
+            [sys.executable, "-u", "-X", "utf8", "-c", boot + code],
             cwd=os.getcwd(), env=env, input=b"",
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=limit,
         )
@@ -155,7 +155,7 @@ def run_code(code, language="python", timeout=8.0):
         return "本机没有可用的 %s 运行环境。当前可用：%s。可以改用 Python，或直接写思路。" % (
             language or lang, "、".join(available))
     try:
-        limit = max(1.0, min(float(timeout), 20.0))
+        limit = max(1.0, min(float(timeout), 60.0))
     except Exception:
         limit = 8.0
     tmp = tempfile.mkdtemp(prefix="dsh_code_", dir=os.getcwd())
@@ -1027,16 +1027,16 @@ def run_tool(name, args, timeout=None, write_handler=None):
 
 
 def _code_budget(args, outer_timeout):
-    """Model-requested seconds, clipped to both 20s and the outer tool budget."""
+    """Model-requested seconds, clipped to both 60s and the outer tool budget."""
     try:
         want = float(args.get("timeout") or 8)
     except Exception:
         want = 8.0
     try:
-        outer = float(outer_timeout) if outer_timeout else 20.0
+        outer = float(outer_timeout) if outer_timeout else 60.0
     except Exception:
-        outer = 20.0
-    return max(0.8, min(want, 20.0, max(0.8, outer - 0.2)))
+        outer = 60.0
+    return max(0.8, min(want, 60.0, max(0.8, outer - 0.2)))
 
 
 # 给模型的工具说明。保持朴素，别写太长占 context。
@@ -1132,7 +1132,7 @@ TOOLS = [
                     "text": {"type": "string", "description": "密文或编码串，别自己删掉 =、空格、换行"},
                     "method": {"type": "string", "description": "可选：auto（默认）或具体方法，如 base64、hex、caesar、morse、railfence、vigenere、xor、analyze"},
                     "key": {"type": "string", "description": "可选：密钥/位移/栅栏数，比如 vigenere 的 LEMON、railfence 的 3、rc4/xor 的 key"},
-                    "shift": {"type": "integer", "description": "可选：凯撒密码的位移（返回解密结果时往回移）"}
+                    "shift": {"type": "integer", "description": "可选：凯撒密码的位移（返回解密结果时往回移）；Hill 的已知短语模式可用它指定块大小 n（如 4）"}
                 },
                 "required": ["text"],
             },
@@ -1173,14 +1173,14 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "run_python",
-            "description": "在当前目录运行一小段 Python 代码，返回 stdout/stderr（默认最多 8 秒）。"
+            "description": "在当前目录运行一小段 Python 代码，返回 stdout/stderr（默认 8 秒，可选 timeout 最多 60 秒）。"
                            "用于自定义密码算法、穷举、解析数据、复杂计算或验证中间结果；"
                            "可 import 项目里的 dsh_crypto。模型/网页/文件工具仍然优先用于查资料和读网页。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "code": {"type": "string", "description": "完整可执行的 Python 代码，最后用 print 输出关键结果"},
-                    "timeout": {"type": "integer", "description": "可选运行秒数，1-20，默认 8"}
+                    "timeout": {"type": "integer", "description": "可选运行秒数，1-60，默认 8；做求解器/穷举可设 30-60"}
                 },
                 "required": ["code"],
             },
@@ -1192,14 +1192,14 @@ TOOLS = [
             "name": "run_code",
             "description": "用其他语言运行一小段代码，返回 stdout/stderr。language 可选："
                            "python、powershell、java、javascript、csharp、ruby、perl、php、go、rust、batch、vbscript；"
-                           "本机没装的会提示可用列表。默认最多 8 秒（可选 timeout，上限 20）。"
+                           "本机没装的会提示可用列表。默认最多 8 秒（可选 timeout，上限 60）。"
                            "适合用不同语言写密码穷举、算法验证或数据处理。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "code": {"type": "string", "description": "完整可执行的代码，最后把关键结果输出到 stdout"},
                     "language": {"type": "string", "description": "语言，默认 python；也可用 powershell、java、javascript、csharp 等"},
-                    "timeout": {"type": "integer", "description": "可选运行秒数，1-20，默认 8"}
+                    "timeout": {"type": "integer", "description": "可选运行秒数，1-60，默认 8"}
                 },
                 "required": ["code"],
             },

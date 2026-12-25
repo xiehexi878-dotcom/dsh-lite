@@ -58,8 +58,8 @@ dsh-lite/
 ├─ vendor/pypdf/           纯 Python 的 PDF 阅读库（从 pip 装进项目，解压即用）
 ├─ tests/
 │  ├─ run_tests.py         本地模拟网关的端到端测试（16 个场景）
-│  ├─ crypto_test.py       密码学自测 37 项（各经典/编码算法 + 自动层叠）
-│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 28 项
+│  ├─ crypto_test.py       密码学自测 38 项（各经典/编码算法 + 自动层叠）
+│  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 29 项
 │  ├─ tavily_test.py       Tavily 接入离线测试 8 项
 │  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
@@ -186,9 +186,9 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 
 工具上新增：`skill(name)` 返回完整 `<skill_content name="...">…`（带 resource base 路径）；`read_file(path)` 只能读
 当前工作目录或项目目录内的文本，默认最多 30000 字。系统提示/技能目录都不直接写答案，也不会把技能全文一开始就塞进 context。
-再新增 `run_python(code, timeout?)`：在当前目录跑一小段真实 Python（默认 8 秒，最多 20 秒），可 import 项目里的 `dsh_crypto`；
+再新增 `run_python(code, timeout?)`：在当前目录跑一小段真实 Python（默认 8 秒，最多 60 秒），可 import 项目里的 `dsh_crypto`；
 用来做自定义密码循环、候选验证、日期/单位/表格计算。结果截断到 5000 字，stderr 和 exit code 都回给模型。
-`tests/skills_test.py` 用 28 项检查了目录只含摘要、五份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
+`tests/skills_test.py` 用 29 项检查了目录只含摘要、五份技能可加载、所有引用文件存在、`read_file` 能读 reference 且拒绝越界路径、`run_python` 能跑及超时。
 
 **12/25 晚实跑**：用新版通用提示+技能目录跑了 `/run_jvyclzsi3huhki643xejb3fhoz`（续跑，题号 `c-7DC955`，Hill）。
 从平台调试日志能看到模型先调用 `skill("hill-cipher")`、再 `read_file(.../references/hill-notes.md)`，之后才按笔记里的提示做
@@ -218,12 +218,17 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 `python` / `powershell` / `java` / `javascript`（有 Node 用 Node，否则 Windows 的 cscript JScript）/
 `csharp` / 以及本机装了的 `ruby` / `perl` / `php` / `go` / `rust` / `batch` / `vbscript`。
 本机 Python 3.13、PowerShell、Java 25、JScript、.NET csc 都实测过返回 `42`；没有装着运行时的语言会返回
-“本机没有…，当前可用：…”，不会让循环崩掉。默认 8 秒、可选 timeout 1–20 秒，并受本轮剩余预算限制；
+“本机没有…，当前可用：…”，不会让循环崩掉。默认 8 秒、可选 timeout 1–60 秒，并受本轮剩余预算限制；
 脚本写入当前目录的临时子目录，跑完清理。`skills/python-computation/references/languages.md` 写了各语言入口示例与坑。
 
 另外按 GitHub `deepseek-ai/deepseek-harness` 的“工具语义归工具描述、persona 只留角色/行为、交叉习惯归 prompt”
 原则核对了提示词：通用 prompt 只留原则，具体用法放在工具描述和技能里；官方仓库地址
 <https://github.com/deepseek-ai/deepseek-harness>。
+
+12/25 的逐题轨迹复盘见 [`docs/轨迹复盘-12-25.md`](docs/轨迹复盘-12-25.md)：包括每轮用了哪些工具、为何停步、
+以及“模型请求 run_python(timeout=40) 被 20s 硬上限掐掉”的 trace 证据。事后已把 `run_python/run_code`
+上限提升到 60 秒（`dsh_lite` 的工具阶段预算默认 60s，可用 `DSH_TOOL_BUDGET` 调整，并保留最后 20s），
+脚本加 `-u` 让超时前的输出也返回；Hill 短语模式可用 `shift=4` 指定块大小，技能也减少了同义短语乱试。
 
 ## 6. 自测结果（本次实际跑出来的）
 
@@ -232,8 +237,8 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
   最后一次在 10:00 左右本机复跑时遇到“百度验证码 + 360 无解析结果”而失败（更早网络畅通时通过过；
   当天官方跑分第三轮里 `web_search` 也确实多次命中百度/360 结果）。**离线 15 项是稳定门禁，联网 1 项看第三方心情。**
 - `tests/proxy_ca_test.py`：**通过**。带 Basic 认证的 CONNECT 代理（密码故意带 `@` `:`），`HTTPS_PROXY` + `SSL_CERT_FILE` 自签临时 CA 下，`/models` 和 `/chat/completions` 都走了代理，模型回包后得到合规 `<hb_result>`。
-- `tests/crypto_test.py`：**37/37 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
-- `tests/skills_test.py`：**28/28 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
+- `tests/crypto_test.py`：**38/38 通过**。覆盖 base64/base32/hex/url、morse、binary、a1z26、bacon、polybius、Caesar、ROT13/47、Atbash、仿射、栅栏、Vigenere、键盘偏移、XOR（hex 和 base64 输入）、RC4、Hill（直接给矩阵/用已知明文短语 crib 反推），以及 base64→Caesar / base64→hex 这种层叠自动识别。
+- `tests/skills_test.py`：**29/29 通过**。检查技能目录只暴露摘要、正文按 `skill` 加载、`references` 链接都存在、`read_file` 能读参考文件并拒绝目录外路径、系统提示是“通用 + 目录”；`run_python` 能跑；`run_code` 的 Python/PowerShell/Java/JavaScript/C# 在本机都实测返回 42。
 - `tests/tavily_test.py`：**8/8 通过**（offline mock，未用真实 Tavily key）：key 读取、请求形状、Tavily 摘要、key 不泄漏、401 错误清理、search_depth 设置。
 - 覆盖的场景：写文件、一轮多工具、web_fetch 正文抽取、图文多模态、坏 JSON 参数、404、网关不支持 tools 的降级、网关 500 重试与退出码、空正文重试、收尾阶段去掉 tools 并追加中文指令、正常阶段 DSML 文本解析成工具执行、收尾阶段忽略 DSML、收尾阶段标准 tool_calls 回复“取消”、prompt 引号/换行/emoji 原样、usage 错误、真实联网搜索、直接用 python 入口。
 
@@ -245,7 +250,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 
 - `method="auto"`：先列一层直解（base64/hex/base32/url/morse/binary/A1Z26/Bacon/Polybius/Atbash/Caesar/railfence/Vigenere 自动等），再试常见层叠，按“像不像正常文字”排序；真正明文通常排最前。
 - 单独方法：`base64`、`base32`、`hex`、`base58`、`base85`、`url`、`html`、`unicode`、`morse`、`binary`、`octal`、`a1z26`、`bacon`、`polybius`、`caesar`（可带 shift）、`rot13`、`rot47`、`atbash`、`affine`、`railfence`（可带 rails）、`vigenere`（key）、`columnar`、`keyboard`、`xor`、`rc4`、`analyze`。
-- **Hill 密码（12/25 新增）**：`crypto(text, method="hill", key=...)`。key 可以是按行写的矩阵（如 `"3,3;2,5"`），也可以用一段确定在明文里的连续短语作为已知明文攻击的 crib；会自动试块大小 2/3/4/5/6/8、所有对齐位置，找到可逆矩阵后解出全文。
+- **Hill 密码（12/25 新增）**：`crypto(text, method="hill", key=...)`。key 可以是按行写的矩阵（如 `"3,3;2,5"`），也可以用一段确定在明文里的连续短语作为已知明文攻击的 crib；会自动试块大小 2/3/4/5/6/8、所有对齐位置，找到可逆矩阵后解出全文。已知块大小可在短语模式用 `shift=4` 指定，减少无关的 n=2 搜索。
 - base64 解出来是二进制时，不再只说“失败”，会返回字节数、开头 hex、熵和常见文件魔数提示（zip/gzip/pdf/OpenSSL 等），让模型知道是不是还要下一层密钥。
 - **顺带修了两个降低准确率的问题**：`dsh_http.py` 原来把 socket 读超时硬封在 25 秒，`dsh_lite.ModelClient.chat` 又把单次模型请求封在 70 秒。Crypto 题模型要多想一会儿，常常 30~120 秒才回第一个字节，于是被我们自己的客户端掐断。现在 socket 上限跟着这次请求的总时限，单次模型请求在长预算（`DSH_BUDGET>=300`）下最多等 120 秒；普通榜单仍是原来的 65 秒单次上限。
 

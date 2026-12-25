@@ -600,10 +600,10 @@ def _hill_direct(raw, A):
     return "Hill 解出来不是合法 UTF-8（%d 字节，开头 %s）。可能 key 不对或块大小不对。" % (len(out), bytes(out[:24]).hex())
 
 
-def _hill_phrase_attack(raw, phrase):
-    """如果知道一段一定在明文里的连续短语，用它反推 Hill 矩阵（块大小 2/4/8）。"""
+def _hill_phrase_attack(raw, phrase, sizes=None):
+    """如果知道一段一定在明文里的连续短语，用它反推 Hill 矩阵（可指定块大小）。"""
     pb = phrase.encode("utf-8")
-    for n in (2, 3, 4, 5, 6, 8):
+    for n in (tuple(sizes) if sizes else (2, 3, 4, 5, 6, 8)):
         if n * n > len(pb) or len(raw) % n:
             continue
         for off in range(0, len(pb) - n * n + 1):
@@ -1007,7 +1007,14 @@ def crypto(text, method="auto", key="", shift=None):
         if A:
             return _hill_direct(raw, A)
         if key:
-            got = _hill_phrase_attack(raw, key)
+            sizes = None
+            try:
+                hint = int(shift) if shift is not None else None
+                if hint is not None and 2 <= hint <= 16:
+                    sizes = (hint,)
+            except Exception:
+                sizes = None
+            got = _hill_phrase_attack(raw, key, sizes=sizes)
             if got:
                 return got
             return ("把 key 当已知明文短语试了，没找到能解出合法 UTF-8 的位置/矩阵。"
