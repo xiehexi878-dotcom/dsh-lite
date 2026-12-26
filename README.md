@@ -2,9 +2,11 @@
 
 > 课程实训项目。**不是** DeepSeek 官方仓库，而是参考 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的“消息 + 工具调用循环 + trace.jsonl”思路，按老师给的 Runner 接入协议重写的一个小实现。
 
-> **最新官方成绩（12/26）**：Debug Bench `debug-bench@v1`，run `run_fkmeqgfnxxo5jvh6mmg3la6rp7`，
-> **10/10 提交完整，accuracy@1 80.00%，第 2 名**；合计 738,737 Token，1,231.32 秒。
-> 完整逐题成绩与审计见 [平台跑分记录](<平台跑分记录.md>) 第十四节。
+> **最终考题成绩（12/26）**：Final2025 Bench `final2025-bench@v1`，run `run_6bkulumszghkgcwp4xewy5xpm3`，
+> **20/20 已发布，accuracy@1 45.00%，第 2 名**；2,644,179 Token，3,043.24 秒。
+> **同日 Debug Bench**：`debug-bench@v1`，run `run_fkmeqgfnxxo5jvh6mmg3la6rp7`，
+> **10/10 提交完整，accuracy@1 80.00%，第 2 名**；738,737 Token，1,231.32 秒。
+> 完整逐题成绩与审计见 [平台跑分记录](<平台跑分记录.md>) 第十四、十五节。
 
 Windows 命令终端直接运行，一条命令做一道题，不用点界面、不用手动确认：
 
