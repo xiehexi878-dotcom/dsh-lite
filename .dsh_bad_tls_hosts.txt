@@ -1,0 +1,3 @@
+# Hosts whose TLS certificate failed verification; search skips them and fetch refuses without connecting.
+www.juhaohua.com.cn
+juhaohua.com.cn

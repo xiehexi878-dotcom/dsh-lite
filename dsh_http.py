@@ -30,6 +30,46 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36 DSHLite/" + VERSION
 )
 
+# Remember hosts whose TLS certificate is expired/invalid. A new Runner treats
+# such a failure as a hard task error, so later searches should not hand the
+# model the same broken host again. The list is local runtime state, not secret.
+_BAD_TLS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             ".dsh_bad_tls_hosts.txt")
+
+
+def _load_bad_tls_hosts():
+    try:
+        with open(_BAD_TLS_FILE, "r", encoding="utf-8") as f:
+            return set(x.strip().lower() for x in f if x.strip() and not x.startswith("#"))
+    except Exception:
+        return set()
+
+
+_BAD_TLS_HOSTS = _load_bad_tls_hosts()
+
+
+def _host_of(url):
+    try:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+    except Exception:
+        return ""
+
+
+def is_bad_tls_url(url):
+    return _host_of(url) in _BAD_TLS_HOSTS
+
+
+def _record_bad_tls(url):
+    host = _host_of(url)
+    if not host or host in _BAD_TLS_HOSTS:
+        return
+    _BAD_TLS_HOSTS.add(host)
+    try:
+        with open(_BAD_TLS_FILE, "a", encoding="utf-8") as f:
+            f.write(host + "\n")
+    except Exception:
+        pass
+
 # 同一个进程里的网页请求共用 cookie。360 和百度偶尔会先 302 设一个 cookie，
 # 下一次请求再给结果；之前每次新建 opener 不带 cookie，就会一直卡在 302。
 _COOKIE_JAR = http.cookiejar.CookieJar()
@@ -255,6 +295,9 @@ def request(method, url, headers=None, data=None, timeout=20.0,
         ))
     if not re.match(r"^https?://", url, re.I):
         raise HttpFailure("只支持 http/https 链接：%s" % url[:80])
+    if is_bad_tls_url(url):
+        raise HttpFailure("目标网站 HTTPS 证书已过期或不可信，已跳过（请换其他来源）：%s"
+                          % _host_of(url))
     try:
         _u = urllib.parse.urlsplit(url)
         _where = "%s://%s%s" % (_u.scheme, _u.netloc, _u.path[:140])
@@ -284,6 +327,9 @@ def request(method, url, headers=None, data=None, timeout=20.0,
                 return
             except urllib.error.URLError as e:
                 reason = getattr(e, "reason", e)
+                rtxt = "%s: %s" % (type(reason).__name__, str(reason)[:300])
+                if "CERTIFICATE_VERIFY_FAILED" in rtxt.upper() or "certificate verify failed" in rtxt:
+                    _record_bad_tls(url)
                 q.put(("err", "%s: %s" % (type(reason).__name__, str(reason)[:200])))
                 return
             finally:
@@ -316,6 +362,8 @@ def request(method, url, headers=None, data=None, timeout=20.0,
             status = getattr(resp, "status", None) or getattr(resp, "code", 0)
             q.put(("ok", Response(int(status or 0), resp.geturl() or url, h, body, truncated)))
         except Exception as e:  # 线程不能悄悄把异常吞了
+            if "CERTIFICATE_VERIFY_FAILED" in str(e).upper() or "certificate verify failed" in str(e):
+                _record_bad_tls(url)
             try:
                 q.put(("err", "%s: %s" % (type(e).__name__, str(e)[:200])))
             except Exception:

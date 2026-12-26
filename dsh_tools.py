@@ -507,6 +507,11 @@ def _has_cjk(s):
 
 
 def _format_results(query, results, source):
+    results = [r for r in results
+               if not dsh_http.is_bad_tls_url(r.get("url", ""))]
+    if not results:
+        return ("搜索：%s\n引擎：%s 的结果都指向 HTTPS 证书已过期/不可信的站点，已过滤。"
+                "请换关键词，或直接 web_fetch 已知官网。" % (query, source))
     lines = ["搜索：%s" % query,
              "引擎：%s，返回 %d 条，下面列前 %d 条" % (
                  source, len(results), min(len(results), SEARCH_TOP_K))]
