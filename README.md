@@ -1,6 +1,6 @@
 # dsh-lite —— 给 WebSearch Bench 用的轻量命令行智能体
 
-> 课程实训项目。**不是** DeepSeek 官方仓库，而是参考 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的“消息 + 工具调用循环 + trace.jsonl”思路，按老师给的 Runner 接入协议重写的一个小实现。
+> 课程实训项目。**不是** DeepSeek 官方仓库，而是参考 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的“消息 + 工具调用循环 + trace.jsonl”思路，按 Runner 接入协议重写的一个小实现。
 
 > **最终考题成绩（12/26）**：Final2025 Bench `final2025-bench@v1`，run `run_6bkulumszghkgcwp4xewy5xpm3`，
 > **20/20 已发布，accuracy@1 45.00%，第 2 名**；2,644,179 Token，3,043.24 秒。
@@ -44,7 +44,7 @@ argv --baseurl / --key / prompt
 - **客户端轨迹**：我们自己写的 JSONL 文件，路径放在结果里的 `trace` 字段。Runner 会逐行校验再上传。
 - **平台执行轨迹**：平台网关自己采集的请求/响应；网页上看到的“执行轨迹 12 条”“思考/工具”来自它。
 
-老师说的“search 和 fetch 要有头有尾”，两边都要成立：客户端轨迹里每个工具调用都要有 `result`；更要紧的是，我们真的把 tool 结果放进**下一次**模型请求，平台才能看到对应的工具结果，而不是“未收到工具结果”。
+课程要求中的“search 和 fetch 要有头有尾”，两边都要成立：客户端轨迹里每个工具调用都要有 `result`；更要紧的是，我们真的把 tool 结果放进**下一次**模型请求，平台才能看到对应的工具结果，而不是“未收到工具结果”。
 
 ## 2. 文件结构
 
@@ -68,7 +68,7 @@ dsh-lite/
 │  ├─ skills_test.py       技能目录/加载/资源读取/系统提示 36 项
 │  ├─ tavily_test.py       Tavily 接入离线测试 8 项
 │  ├─ multimodal_test.py   扫描 PDF/Office 内嵌图片/多图 parts 离线测试 16 项
-│  ├─ validator.py         按老师文档写的“挑刺版”严格校验器
+│  ├─ validator.py         按接口文档写的“挑刺版”严格校验器
 │  ├─ proxy_ca_test.py     带认证的 HTTPS 代理 + 临时 CA 预检测试
 │  └─ 最近一次验收输出.txt 本次实际跑出来的输出
 ├─ docs/
@@ -114,7 +114,7 @@ python tests\run_tests.py --offline    :: 只跑不依赖外网的 11 个
 python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，Git 自带即可）
 ```
 
-测试会启动一个本地假装成平台的 HTTP 网关，按剧本让模型要工具，再用 `validator.py` 严格检查 stdout、产物和 trace。**不会**真的去网站上刷分，也不会用到老师的平台账号。
+测试会启动一个本地假装成平台的 HTTP 网关，按剧本让模型要工具，再用 `validator.py` 严格检查 stdout、产物和 trace。**不会**真的去网站上刷分，也不会用到课程平台账号。
 
 ## 4. 上真实平台跑分
 
@@ -143,7 +143,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 
 ## 5. 每个要求的对应做法
 
-| 老师/平台要求 | 这里的做法 |
+| 平台要求 | 这里的做法 |
 |---|---|
 | 一条可直接执行的命令，自动完成并退出 | `dsh.exe --baseurl … --key … prompt "…"`，纯命令行，不读 stdin、不弹窗、不等人确认 |
 | 非流式调 `/chat/completions` | `ModelClient.chat()` 发 `stream:false`，按完整 JSON 解析 `choices[0].message` |
@@ -173,7 +173,7 @@ python tests\proxy_ca_test.py          :: 代理 + 临时 CA（需要 openssl，
 
 ### 通用系统提示 + 技能目录（12/25 新增）
 
-按老师“系统提示要有通用性、用像 DSH 官方的系统提示、按技能做、渐进式披露”的要求，把原来写死一大串做题规则的
+按“系统提示要有通用性、用像 DSH 官方的系统提示、按技能做、渐进式披露”的要求，把原来写死一大串做题规则的
 `SYSTEM_PROMPT` 换成两层：
 
 1. **通用系统提示**：只保留 DSH 风格的身份行 `You are an AI agent powered by DeepSeek Harness.`、通用工具使用原则、
@@ -257,13 +257,13 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 - **原始 trace 不改**，仍保存完整参数和结果，便于复盘；只压模型下一轮收到的 in-memory 上下文。
 - **Tool-call 防循环提示**：`DSH_MAX_TOOL_CALLS` 默认 12；达到后只在消息里提醒模型“工具调用数较多”，工具仍然可用；
   是否收尾由模型决定。`web-research` 也告知最多 3 次真正不同的查询改写；这是技能建议，不是强制中断。
-- **19:36 按老师解释移除强制断流**：过去 `force_final` / `cancel tool_calls` / 45 秒强行切断 / 无答案保底都会在 LLM
+- **19:36 移除强制断流的设计说明**：过去 `force_final` / `cancel tool_calls` / 45 秒强行切断 / 无答案保底都会在 LLM
   还没结束时由程序替代它做决定，导致 usage 丢失和平台 409。现在去掉这些打断：时间/轮数/调用数只作为普通 user message
   注入；模型要工具就执行；不再强制去掉 tools；模型在 `ModelClient.chat` 中可自然完成（`DSH_LLM_TIMEOUT` 默认 3600 秒，
   仅当网络明确超时才把异常写回上下文让模型决定；不会按 `DSH_BUDGET` 提前切断一次在途 LLM 请求）。
 - **19:47 工具/网络层也去掉硬限时**：`dsh_http.request` 不再到 `timeout` 就放弃线程，改为一直等到完整响应并周期输出
   `HTTP WAIT` 心跳；附件下载的 25 秒总时限已删除（`deadline` 参数只为兼容保留）；工具阶段不再有 `phase_deadline` 或
-  “时间到所以这个工具不执行”。详见 [老师原则修正](<docs/老师原则修正-19_36.md>)。
+  “时间到所以这个工具不执行”。详见 [设计原则修正](<docs/设计原则修正-19_36.md>)。
 - 收紧到 8k/1000 后，用真实 trace 的字符量回放：`c-39FFA9` 约降 **23%**；被平台 409 拒收的 Debug 首题首轮约降 **12%**、同一题续跑 trace 约降 **24%**。
   这是字符级估算，不是平台 Token 实测；下一次官方跑分才能看实际值与正确率的影响。
 
@@ -279,7 +279,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 
 ### 通用工具优先 + 稳定前缀 + 合成古典密码数据集（12/25 下午）
 
-按老师这次的架构要求做了三处核对/修复：
+按课程架构要求做了三处核对/修复：
 
 - **system prompt 不再带动态时间**。原先 `build_system_prompt()` 每次把 `Today is YYYY-MM-DD HH:MM` 填进去；现在只留固定身份、
   通用原则与排序稳定的技能目录；需要当前时间时让模型用 `run_python` 取。工具列表也保持固定顺序，不根据题目动态增删；
@@ -290,7 +290,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
   Hill 已知矩阵/已知 16 字节 crib、Base64+Caesar 层叠、Bacon、Polybius、Morse、A1Z26）。每条有 prompt/answer/plaintext/ciphertext/audit solution。
   `scripts/make_classical_dataset.py` 复现生成；`scripts/verify_classical_dataset.py` **59/59 通过**（按记录的 solution 真解回 answer）。
   同时修了两个数据集暴露出的解码 bug：仿射密码传入 `key="a,b"` 之前因按整数解析而失效；Hill 已知短语攻击支持 `shift=n` 指块大小。
-- `scripts/eval_classical_dataset.py` 可按老师的方式逐条运行：
+- `scripts/eval_classical_dataset.py` 可按同样的方式逐条运行：
   `dsh.exe --baseurl ... --key ... prompt <prompt>`，解析 `<hb_result>` 计算 accuracy@1。**本机没有 `DSH_BASEURL` / `DSH_KEY` 等真实模型凭据**，
   所以真正的 agent 循环测试还没跑；`harness-bench` 已更新到 `63399ff45c726393`，但 list 显示所有 visible 版本均已封榜，暂时不能提交。
   本轮没有编造测试结果或提交成功。
@@ -312,7 +312,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 
 ### 密码学解密工具（14:43 新增）
 
-老师新出了密码学题，所以加了第 6 个工具 `crypto(text, method="auto", key="", shift=None)`（实现在新文件 `dsh_crypto.py`）：
+平台新增密码学题，所以加了第 6 个工具 `crypto(text, method="auto", key="", shift=None)`（实现在新文件 `dsh_crypto.py`）：
 
 - `method="auto"`：先列一层直解（base64/hex/base32/url/morse/binary/A1Z26/Bacon/Polybius/Atbash/Caesar/railfence/Vigenere 自动等），再试常见层叠，按“像不像正常文字”排序；真正明文通常排最前。
 - 单独方法：`base64`、`base32`、`hex`、`base58`、`base85`、`url`、`html`、`unicode`、`morse`、`binary`、`octal`、`a1z26`、`bacon`、`polybius`、`caesar`（可带 shift）、`rot13`、`rot47`、`atbash`、`affine`、`railfence`（可带 rails）、`vigenere`（key）、`columnar`、`keyboard`、`xor`、`rc4`、`analyze`。
@@ -320,7 +320,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 - base64 解出来是二进制时，不再只说“失败”，会返回字节数、开头 hex、熵和常见文件魔数提示（zip/gzip/pdf/OpenSSL 等），让模型知道是不是还要下一层密钥。
 - **顺带修了两个降低准确率的问题**：`dsh_http.py` 原来把 socket 读超时硬封在 25 秒，`dsh_lite.ModelClient.chat` 又把单次模型请求封在 70 秒。Crypto 题模型要多想一会儿，常常 30~120 秒才回第一个字节，于是被我们自己的客户端掐断。现在 socket 上限跟着这次请求的总时限，单次模型请求在长预算（`DSH_BUDGET>=300`）下最多等 120 秒；普通榜单仍是原来的 65 秒单次上限。
 
-**真实 Crypto Bench 情况（不粉饰）**：`crypto-bench@v1` 共 100 题，每轮随机 1 题，单题 900 秒。我交的 4 轮抽到 `c-028`、`c-076`、`c-042`、`c-070`，全都是同一种“大段高熵 base64 密文 + 一个业务问题”，题干没有给算法、密钥或口令。模型用 `crypto(auto)`、`analyze`、`xor`、`rc4` 试过也没解开，并且前四次都没能在客户端超时前交出最终答案，**账号当前 Crypto Bench 是 0.00%（当时第 15 名，榜单上的参赛者也全是 0.00%）**。所以这次能确认的是“工具覆盖和自测准确性提升了”，不能说 Crypto Bench 分数已经提高。要有突破，需要老师补充这类密文的算法/密钥，或后再做更深一步的密码分析。
+**真实 Crypto Bench 情况（不粉饰）**：`crypto-bench@v1` 共 100 题，每轮随机 1 题，单题 900 秒。我交的 4 轮抽到 `c-028`、`c-076`、`c-042`、`c-070`，全都是同一种“大段高熵 base64 密文 + 一个业务问题”，题干没有给算法、密钥或口令。模型用 `crypto(auto)`、`analyze`、`xor`、`rc4` 试过也没解开，并且前四次都没能在客户端超时前交出最终答案，**账号当前 Crypto Bench 是 0.00%（当时第 15 名，榜单上的参赛者也全是 0.00%）**。所以这次能确认的是“工具覆盖和自测准确性提升了”，不能说 Crypto Bench 分数已经提高。要有突破，需要题目补充这类密文的算法/密钥，或后再做更深一步的密码分析。
 
 **12/25 更新**：今天两轮明确标注 `# Hill 密码`（明文按 UTF-8 转整数、密文 base64；1808 字节=452 个 4 字节块；块重复统计支持 n=4；没有给 key）。我做了：
 已知明文 crib 的全偏移枚举（同一密文内“白杨站+行李包裹/签收手续/包裹”等组合，以及跨两份密文共用“白杨站”的假设）都没命中；
@@ -347,7 +347,7 @@ $env:TAVILY_API_KEY = "tvly-你的key"       # 环境变量，最直接
 
 ### 10:24 之后：小改提示词 + 补上两个榜
 
-针对老师的“要有人类痕迹、AI 感不要太重”，做了几处小改，没有大改结构：
+针对“要有人类痕迹、AI 感不要太重”，做了几处小改，没有大改结构：
 
 - 系统提示从那种分点很齐的“总—分—总”改成口语短句（“手头这些工具”“平时做题的习惯”），
   强调“像平时在聊天里回消息一样简短自然，别每套题都用小标题、序号、加粗和‘综上所述’”。

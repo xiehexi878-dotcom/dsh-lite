@@ -2,7 +2,7 @@
 """dsh-lite 的本地“模拟跑分”测试。
 
 起一个本地小网关（假装是平台的 /chat/completions），按剧本让模型要工具，
-再用 validator.py 按老师文档的严格规则检查 stdout / outputs / trace。
+再用 validator.py 按接口文档的严格规则检查 stdout / outputs / trace。
 用法：
     python tests/run_tests.py            # 含一次真实联网搜索
     python tests/run_tests.py --offline  # 只跑不依赖外网的
